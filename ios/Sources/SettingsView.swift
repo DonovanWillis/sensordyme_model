@@ -76,8 +76,10 @@ struct SettingsView: View {
 
                 Section {
                     // AlertSound.swift: the iPhone's sound for a new alert. A
-                    // convenience the footer says is one; the device's buzzer
-                    // is the safety alert and never depends on this switch.
+                    // convenience the footer says is one; the device's own alert
+                    // output is the safety alert and never depends on this
+                    // switch. Whether it reports ready is said live on the
+                    // device screen (AlertOutputPresentation, audit A6-9).
                     Toggle(isOn: $alertSound) {
                         Label("Alert sound on this iPhone", systemImage: "speaker.wave.2")
                     }
@@ -97,7 +99,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Alerts")
                 } footer: {
-                    Text("While ORYN EDGE is open, a new alert plays this iPhone's notification sound once. It's a convenience, not the safety alert: Silent Mode and Focus can mute it, and with the app closed or the phone locked the app can't post it at all. Your SensorDyme's own buzzer is the safety alert, and it sounds whether or not a phone is connected.")
+                    Text("While ORYN EDGE is open, a new alert plays this iPhone's notification sound once. It's a convenience, not the safety alert: Silent Mode and Focus can mute it, and with the app closed or the phone locked the app can't post it at all. Your SensorDyme's own alert output (its buzzer or speaker) is the safety alert, and it sounds whether or not a phone is connected. Each device's screen shows whether its alert outputs report ready right now.")
                 }
 
                 // Every "can't reach the backend" message in the app tells the

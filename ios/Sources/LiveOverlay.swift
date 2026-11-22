@@ -14,7 +14,9 @@ import Foundation
 //
 // Truthfulness rules this file enforces (the device's own, restated):
 //  * `det: null` means "could not look" and is never shown as an empty scene;
-//    `det: []` means "looked, found nothing".
+//    `det: []` means "looked, found nothing". In a mode that does not use the
+//    detector or face model (fall detection is pose only) null means "not
+//    used", so only `unavailable` makes the panel say something is broken.
 //  * No confidence numbers: the document carries none, and nothing here
 //    invents one.
 //  * Head orientation is "Head", never gaze or "looking at".
@@ -565,6 +567,42 @@ struct LiveAnalysisState: Equatable {
     let headline: String
     let detail: String?
 
+    /// What the active module watches with, from `overlay.module`. The face
+    /// and object-detector reasoning below is driver monitoring's: in a
+    /// pose-only mode (fall detection) the detector and face model are idle
+    /// BY DESIGN, so `det: null` / `face: null` there mean "not used", not
+    /// "could not look". Only `unavailable` (failed or stale components; the
+    /// device leaves idle ones out) says something is broken.
+    enum Focus: Equatable {
+        /// driver_attention (and its variants), or no module named (older
+        /// firmware, which only ever ran driver monitoring): unchanged logic.
+        case driver
+        /// fall_detection: pose only.
+        case falls
+        /// baby_monitoring: pose and face, no driver reasoning.
+        case baby
+        /// occupancy, shared_perception and any other module: objects.
+        case objects
+
+        static func of(module: String?) -> Focus {
+            guard let module, !module.isEmpty else { return .driver }
+            if module == "driver_attention" || module.hasPrefix("driver_attention_") { return .driver }
+            switch module {
+            case "fall_detection": return .falls
+            case "baby_monitoring": return .baby
+            default: return .objects
+            }
+        }
+
+        /// Components whose failure means this mode cannot look at all.
+        var essential: Set<String> {
+            switch self {
+            case .driver, .objects: return ["perception", "object_detector"]
+            case .falls, .baby: return ["perception", "object_detector", "pose"]
+            }
+        }
+    }
+
     /// - Parameters:
     ///   - overlay: the newest frame's document (nil: that frame had none).
     ///   - overlayCapable: the stream answered `X-Stream-Overlay: sd-overlay/1`;
@@ -594,6 +632,10 @@ struct LiveAnalysisState: Equatable {
             return LiveAnalysisState(kind: .behaviour, headline: first.text,
                                      detail: first.tone == .developing ? "Developing — not yet an alert" : nil)
         }
+        let focus = Focus.of(module: overlay.module)
+        if focus != .driver {
+            return nonDriver(overlay, focus: focus)
+        }
         let faceMissing = overlay.face.map { !$0.visible } ?? false
             || overlay.behaviours?.contains(where: { $0.type == "face_not_visible" }) == true
         if faceMissing {
@@ -614,6 +656,30 @@ struct LiveAnalysisState: Equatable {
         }
         return LiveAnalysisState(kind: .watching, headline: "Watching the driver",
                                  detail: "No behaviour in progress")
+    }
+
+    /// A non-driver mode, once no behaviour or alert is in progress: say
+    /// "Detection unavailable" only when the device reports a component this
+    /// mode needs as not working; otherwise say what the mode is watching.
+    /// An idle detector or face model (`det`/`face` null) is never a fault here.
+    private static func nonDriver(_ overlay: LiveOverlay, focus: Focus) -> LiveAnalysisState {
+        let broken = overlay.unavailable.filter { focus.essential.contains($0) }
+        if !broken.isEmpty {
+            let names = broken.map(DriverPanelModel.componentTitle).joined(separator: ", ")
+            return LiveAnalysisState(kind: .detectionUnavailable, headline: "Detection unavailable",
+                                     detail: "Not working on this frame: \(names).")
+        }
+        switch focus {
+        case .falls:
+            return LiveAnalysisState(kind: .watching, headline: "Watching for falls",
+                                     detail: "Pose tracking; no fall in progress")
+        case .baby:
+            return LiveAnalysisState(kind: .watching, headline: "Watching the baby",
+                                     detail: "No behaviour in progress")
+        case .objects, .driver:
+            return LiveAnalysisState(kind: .watching, headline: "Watching (objects)",
+                                     detail: "No behaviour in progress")
+        }
     }
 }
 
@@ -645,6 +711,7 @@ struct DriverPanelModel: Equatable {
         case "face_landmarks": return "Face tracking"
         case "hand_landmarks": return "Hand tracking"
         case "perception": return "Perception"
+        case "pose": return "Pose tracking"
         default: return DriverBehaviourCopy.readable(name)
         }
     }

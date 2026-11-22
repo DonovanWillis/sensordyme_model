@@ -58,11 +58,58 @@ let research = CapabilityTierEntry(capability: "hand_box_detection", tier: .prod
 check(CapabilityTierPresentation.make(research).chip == "Research only", "candidate model is research only")
 check(!CapabilityTierPresentation.make(research).isProductionValidated, "never validated")
 
-print("\ntoday's tiers read as not validated:")
-for tier in [CapabilityTier.syntheticTests, .imageLevelBenchmark, .existsInCode] {
+print("\neach tier reads as its rung on the one ladder:")
+let expectedTierLabels: [CapabilityTier: String] = [
+    .existsInCode: "Code only", .syntheticTests: "Simulated tests", .imageLevelBenchmark: "Image benchmark",
+    .videoEvidence: "Video evidence", .deviceVerified: "Verified on device",
+    .productionPermitted: "Verified on device", .unknown: "Validation unknown",
+]
+for tier in CapabilityTier.allCases {
     let shown = CapabilityTierPresentation.make(CapabilityTierEntry(capability: "c", tier: tier, modelDeployment: "shipping"))
-    check(shown.chip == "Not yet validated" && !shown.isProductionValidated, tier.rawValue)
+    check(shown.chip == expectedTierLabels[tier] && !shown.isProductionValidated, "\(tier.rawValue) -> \(shown.chip)")
 }
+let approved = CapabilityTierPresentation.make(CapabilityTierEntry(capability: "c", tier: .productionPermitted,
+    modelDeployment: "shipping", deviceVerified: true, productionValidated: true))
+check(approved.chip == "Validated for production" && approved.isProductionValidated
+      && approved.rung == .validatedForProduction, "only the full claim reads validated for production")
+check(CapabilityTierPresentation.make(research).rung == nil, "research has no rung")
+
+print("\nthe preset vocabulary lands on the same ladder:")
+let expectedStatusLabels: [String?: String] = [
+    "unevaluated": "Code only", "benchmarked_offline": "Image benchmark",
+    "evaluated_in_domain": "Video evidence", "validated_on_device": "Verified on device",
+    "something_new": "Validation unknown", nil: "Validation unknown",
+]
+for (raw, label) in expectedStatusLabels {
+    check(EvidenceRung(validationStatus: raw).label == label, "\(raw ?? "nil") -> \(label)")
+}
+check(EvidenceRung(anyRaw: "synthetic_tests") == .simulatedTests, "anyRaw takes a tier")
+check(EvidenceRung(anyRaw: "benchmarked_offline") == .imageBenchmark, "anyRaw takes a status")
+check(EvidenceRung(anyRaw: "production_permitted") == .verifiedOnDevice, "a bare string never reaches production")
+check(Set(EvidenceRung.allCases.map(\.label)).count == EvidenceRung.allCases.count, "every rung has its own label")
+check(EvidenceRung.allCases.allSatisfy { !$0.label.lowercased().contains("not yet") }, "no rung repeats 'not yet validated'")
+
+print("\nthe green guard:")
+for rung in EvidenceRung.allCases {
+    check(rung.mayShowGreen == (rung >= .verifiedOnDevice), "\(rung.label) green: \(rung.mayShowGreen)")
+}
+for raw in ["unevaluated", "benchmarked_offline", "evaluated_in_domain", "exists_in_code", "synthetic_tests",
+            "image_level_benchmark", "video_evidence", "junk"] {
+    if EvidenceRung(anyRaw: raw).mayShowGreen { check(false, "\(raw) must not be green") }
+}
+check(EvidenceRung(validationStatus: "validated_on_device").mayShowGreen, "validated_on_device may be green")
+check(EvidenceRung(tier: .deviceVerified).mayShowGreen, "device_verified may be green")
+
+print("\nthe catalog says it once:")
+check(EvidenceLadder.catalogNotice(validationStatuses: ["unevaluated", "benchmarked_offline", "unevaluated"])
+      == "No mode is validated on a device yet. Each mode shows how far it has been tested.",
+      "today's catalog: one notice, no mode on a device")
+check(EvidenceLadder.catalogNotice(validationStatuses: ["validated_on_device", "unevaluated", nil])
+      == "1 of 3 modes are verified on a device. The others show how far they have been tested.",
+      "some verified: counted, unknown counts as not verified")
+check(EvidenceLadder.catalogNotice(validationStatuses: ["validated_on_device"]) == nil, "all verified: nothing to say")
+check(EvidenceLadder.catalogNotice([]) == nil, "an empty catalog: nothing to say")
+check(EvidenceLadder.catalogNotice([.unknown]) != nil, "unknown is never treated as verified")
 
 print(failures == 0 ? "\nall passed" : "\n\(failures) FAILED")
 exit(failures == 0 ? 0 : 1)

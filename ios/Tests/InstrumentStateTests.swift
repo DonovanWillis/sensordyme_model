@@ -70,5 +70,23 @@ check(!state(.online, "ready").showsProgress, "ready shows no progress")
 let alert = state(.online, "ready", alert: true)
 check(alert.kind == .alert && alert.word == "Alert" && alert.tone == .critical, "a recent alert wins")
 
+print("\nthe readout over a plain reason:")
+do {
+    let aplay = "alert output sound unavailable: last playback failed: aplay exited 1: aplay: main:831: audio open error: Unknown error 524"
+    let raw = DeviceStatus(monitoringState: "degraded", reasons: [aplay], mode: "standard", role: "elderly",
+                           roleTitle: "Elderly", allowedPresets: nil, rules: .init(active: [], additive: nil, rejected: nil),
+                           presetRejection: nil, stale: false)
+    let presentation = MonitoringStatusPresentation.make(status: raw, online: true)
+    let s = InstrumentState.make(presence: .online, monitoring: presentation, alertActive: false, loaded: true)
+    check(s.kind == .degraded && s.word == "Degraded" && s.tone != .ok, "a speaker fault is degraded, never All clear")
+    check(presentation?.detail.contains("speaker") == true && presentation?.detail.contains("aplay") == false,
+          "the sentence under the readout is speaker copy (got \(presentation?.detail ?? "nil"))")
+}
+
+print("\nmode heading:")
+check(InstrumentState.modeHeading(title: "Driver Safety", variantTitle: "Strict") == "Driver Safety · Strict", "mode and variant")
+check(InstrumentState.modeHeading(title: "Driver Safety", variantTitle: nil) == "Driver Safety", "no variant")
+check(InstrumentState.modeHeading(title: "Driver Safety", variantTitle: "") == "Driver Safety", "empty variant")
+
 print(failures == 0 ? "\nall passed" : "\n\(failures) FAILED")
 exit(failures == 0 ? 0 : 1)

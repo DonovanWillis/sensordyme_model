@@ -18,6 +18,16 @@ struct DeviceDetailView: View {
     /// user retries that same mode; sticky until then, so "tap to try again"
     /// has something to mean.
     @State private var failedSwitch: ModeSwitchState.PendingSwitch?
+    /// A switch the camera confirmed over the local link, until the cloud
+    /// reports the same mode (ModeSwitchState.effectiveActiveBase): without
+    /// it the row fell back to the old mode right after "Switched" (A1-6).
+    @State private var localConfirmation: ModeSwitchState.LocalConfirmation?
+    /// The backend's record of the last mode request (preset_command, from
+    /// GET /v1/devices/{id}/presets). Kept across a failed fetch so a blip
+    /// never hands control back to a stale desired_preset (A1-2, BE-2).
+    @State private var presetCommand: PresetCommand?
+    /// Says each mode-switch transition to VoiceOver once (A6-8).
+    @State private var announcer = ModeSwitchAnnouncer()
     /// Three independent triggers call reload() — on appear, a 4s timer, and
     /// pull-to-refresh — with no guarantee their network responses arrive in
     /// the order they were sent. Without this, a slow, stale response can
@@ -142,8 +152,14 @@ struct DeviceDetailView: View {
                     .sdZoomSource(.camera, in: zoomNS, cornerRadius: SD.Radius.camera, enabled: zoomEnabled)
                     .padding(.top, SD.Space.xs)
 
+                // What is monitoring now, and the controls that change it.
                 instrumentPanel
                     .padding(.top, SD.Space.lg)
+
+                // One tap switches mode; Advanced holds each mode's settings.
+                modeLibrary
+                    .id("modes")
+                    .padding(.top, SD.Space.xl)
 
                 // M13: what driver monitoring is doing, from the live analysis
                 // when this iPhone shows the camera, else from the history.
@@ -158,10 +174,6 @@ struct DeviceDetailView: View {
 
                 recentActivity
                     .id("activity")
-                    .padding(.top, SD.Space.xl)
-
-                modeLibrary
-                    .id("modes")
                     .padding(.top, SD.Space.xl)
 
                 CustomRulesCard(
@@ -282,7 +294,11 @@ struct DeviceDetailView: View {
                 deviceState: devicePresets?.state(for: preset.id),
                 legacyUnavailableReason: devicePresets == nil
                     ? MonitoringStatusPresentation.presetUnavailableReason(preset.id, status: device.status)
-                    : nil
+                    : nil,
+                activeBase: activeBase,
+                activeVariant: activeVariant,
+                rowState: rowState(preset),
+                onActivate: { await runActivation($0) }
             ) { await reload() }
             .sdZoomDestination(.mode(preset.id), in: zoomNS, enabled: zoomEnabled)
         }
@@ -400,6 +416,9 @@ struct DeviceDetailView: View {
         }
         .onReceive(refreshTimer) { tick in
             now = tick
+            // A switch that outlives its window turns into "Didn't switch" on
+            // this tick: said once, even when no reload runs.
+            announceModeStates()
             // One timed reload at a time. Each is two sequential requests; on a
             // link slower than the 4s tick every reload was superseded by the
             // next before it landed, so LatestRequestGuard discarded them all
@@ -559,39 +578,78 @@ struct DeviceDetailView: View {
         .accessibilityIdentifier("detail.monitoring")
     }
 
-    /// The device's identity and its one status readout, with the action the
-    /// state calls for beside it (Stop while monitoring, Resume when stopped).
+    /// The device's identity, then the active-monitoring card: the mode and
+    /// variant the DEVICE reports, its state word, the reason in plain words,
+    /// the alert outputs, and Stop/Resume. The one place that says what is
+    /// monitoring now (audit A6-5: it used to be said in five).
     private var instrumentPanel: some View {
-        let state = instrument
         let accessible = typeSize.isAccessibilitySize
         return VStack(alignment: .leading, spacing: SD.Space.sm) {
-            // Presence and mode on one quiet line. Stacked at accessibility
-            // sizes, where one line truncated both.
-            (accessible
-                ? AnyLayout(VStackLayout(alignment: .leading, spacing: SD.Space.xs))
-                : AnyLayout(HStackLayout(spacing: SD.Space.xs))) {
-                SDStatusPill(status: presenceStatus, text: ConnectionTruth.label(presence))
-                    .accessibilityLabel(ConnectionTruth.spoken(presence))
-                    .accessibilityIdentifier("detail.online")
-                HStack(spacing: 5) {
-                    if customMonitoringActive {
-                        Image(systemName: "sparkles")
-                            .font(.system(size: 10, weight: .semibold))
-                            .accessibilityHidden(true)
-                    }
-                    Text(modeLine)
-                        .font(SD.Typography.caption.weight(.medium))
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .foregroundStyle(customMonitoringActive ? SD.Colors.textPrimary : SD.Colors.textSecondary)
-                if !accessible { Spacer(minLength: 0) }
-            }
+            SDStatusPill(status: presenceStatus, text: ConnectionTruth.label(presence))
+                .accessibilityLabel(ConnectionTruth.spoken(presence))
+                .accessibilityIdentifier("detail.online")
 
             Text(device.name)
                 .font(SD.Typography.title)
                 .foregroundStyle(SD.Colors.textPrimary)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
+
+            activeMonitoringCard(accessible: accessible)
+        }
+        .animation(SD.Motion.resolved(SD.Motion.status, reduceMotion: reduceMotion), value: instrument.kind)
+    }
+
+    /// The running mode's title and variant, as the device reports them.
+    private var activeHeading: String {
+        if customReplacesModes { return device.monitoring?.title ?? "AI Custom Monitoring" }
+        guard !activeBase.isEmpty else { return "No mode reported yet" }
+        let variant = activeVariant.flatMap { id in libraryCatalog.preset(activeBase)?.variants.first { $0.id == id }?.title }
+        return InstrumentState.modeHeading(title: presetTitle(activeBase), variantTitle: variant)
+    }
+
+    /// The running mode's phase word (Running, Selected, not confirmed
+    /// monitoring, ...), from the same state machine as its row.
+    private var activePhase: ModeSwitchState.Phase? {
+        guard !customReplacesModes, let preset = libraryCatalog.preset(activeBase) else { return nil }
+        let phase = ModeSwitchState.phase(rowState(preset), pending: pendingSwitch, failure: failedSwitch)
+        return phase == .idle ? nil : phase
+    }
+
+    private func activeMonitoringCard(accessible: Bool) -> some View {
+        let state = instrument
+        return VStack(alignment: .leading, spacing: SD.Space.sm) {
+            HStack(alignment: .center, spacing: SD.Space.sm) {
+                Group {
+                    if customMonitoringActive {
+                        Image(systemName: "sparkles")
+                    } else {
+                        Image(systemName: Preset.icon(for: activeBase))
+                    }
+                }
+                .font(.system(size: 17, weight: .regular))
+                .foregroundStyle(SD.Colors.textPrimary)
+                .frame(width: 40, height: 40)
+                .background(RoundedRectangle(cornerRadius: SD.Radius.md, style: .continuous).fill(SD.Colors.surfaceRaised))
+                .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    SDEyebrow("Monitoring now")
+                    Text(activeHeading)
+                        .font(SD.Typography.headline)
+                        .foregroundStyle(SD.Colors.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let phase = activePhase {
+                        Text(phase.word)
+                            .font(SD.Typography.caption.weight(.medium))
+                            .foregroundStyle(SD.Colors.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("Monitoring now: \(activeHeading)" + (activePhase.map { ", \($0.word)" } ?? ""))
+            .accessibilityIdentifier("detail.activeMode")
 
             // Side by side when the word and the control fit on one line;
             // stacked otherwise ("Status unknown" beside "Stop monitoring"
@@ -623,6 +681,19 @@ struct DeviceDetailView: View {
                     .accessibilityHidden(true)  // the readout's value says it
             }
 
+            switchProgressLine
+
+            // The device's own alert outputs, checked live (A6-9).
+            if let output = AlertOutputPresentation.make(status: device.status, online: deviceLive) {
+                Label(output.text, systemImage: output.tone == .critical ? "speaker.slash" : "speaker.wave.2")
+                    .font(SD.Typography.caption)
+                    .foregroundStyle(output.tone == .critical ? SD.Colors.danger
+                                     : output.tone == .caution ? SD.Colors.warning : SD.Colors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("detail.alertOutput")
+            }
+
             // A component the modes rely on isn't working: said up here, in
             // the device's words, not only in Device health below.
             if let impaired = PerceptionPresentation.degradedSummary(device.status?.perception, live: deviceLive) {
@@ -632,6 +703,14 @@ struct DeviceDetailView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityIdentifier("perception.degraded")
+            }
+
+            // How far the running mode has been tested: said once, here.
+            if !customReplacesModes, let preset = libraryCatalog.preset(activeBase), let validation = validation(preset) {
+                Label(validation.chip, systemImage: validation.isValidated ? "checkmark.seal" : "seal")
+                    .font(SD.Typography.caption.weight(.medium))
+                    .foregroundStyle(validation.isValidated ? SD.Colors.success : SD.Colors.warning)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             if let note = protectionNote {
@@ -647,7 +726,51 @@ struct DeviceDetailView: View {
                     .transition(.opacity)
             }
         }
-        .animation(SD.Motion.resolved(SD.Motion.status, reduceMotion: reduceMotion), value: state.kind)
+        .padding(SD.Space.md)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: SD.Radius.camera, style: .continuous)
+                .fill(SD.Colors.surface)
+        )
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("detail.activeCard")
+    }
+
+    /// A switch to ANOTHER mode in flight or just failed, said on the card
+    /// too: the picker below may be scrolled away. Retry re-sends it.
+    @ViewBuilder private var switchProgressLine: some View {
+        if let failed = failedSwitch {
+            HStack(alignment: .firstTextBaseline, spacing: SD.Space.xs) {
+                Label("Didn't switch to \(presetTitle(failed.targetBase)) — \(failed.reason ?? "\(device.name) didn't confirm")",
+                      systemImage: "exclamationmark.triangle.fill")
+                    .font(SD.Typography.caption)
+                    .foregroundStyle(SD.Colors.warning)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: SD.Space.xs)
+                Button("Retry") {
+                    Task { await runActivation(.init(base: failed.targetBase)) }
+                }
+                .font(SD.Typography.caption.weight(.semibold))
+                .foregroundStyle(SD.Colors.textPrimary)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+                .accessibilityLabel("Retry switching to \(presetTitle(failed.targetBase))")
+                .accessibilityIdentifier("detail.switchRetry")
+            }
+            .accessibilityIdentifier("detail.switchFailed")
+        } else if let pending = pendingSwitch, pending.targetBase != activeBase || customReplacesModes {
+            HStack(spacing: SD.Space.xs) {
+                if deviceLive { ProgressView().controlSize(.small).tint(SD.Colors.textSecondary) }
+                Text(deviceLive
+                     ? "Switching to \(presetTitle(pending.targetBase)) — waiting for \(device.name) to confirm"
+                     : "\(presetTitle(pending.targetBase)) will start when \(device.name) reconnects")
+                    .font(SD.Typography.caption)
+                    .foregroundStyle(SD.Colors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("detail.switching")
+        }
     }
 
     /// ONLINE only with fresh telemetry in a reply from a refresh that
@@ -1045,7 +1168,12 @@ struct DeviceDetailView: View {
     /// additive role, where they run alongside the mode and the mode stays on.
     private var customReplacesModes: Bool { device.customRules == .replacing }
 
-    private var activeBase: String { Preset.split(device.activePreset).base }
+    /// The mode the device runs: the cloud's report, unless the camera itself
+    /// confirmed another over the local link moments ago. Never a tap.
+    private var activeBase: String {
+        ModeSwitchState.effectiveActiveBase(cloud: Preset.split(device.activePreset).base,
+                                            local: localConfirmation, now: now)
+    }
 
     /// What the running mode's row says when the device is NOT monitoring
     /// (failed or stopped); nil when it is (or when there is no status).
@@ -1063,28 +1191,31 @@ struct DeviceDetailView: View {
         guard let presentation = monitoringPresentation, presentation.phase == .unknown else { return nil }
         return "Status unknown — \(presentation.detail)"
     }
-    private var activeVariant: String? { Preset.split(device.activePreset).variant }
-
-    /// The mode leading the library: the one the device runs, else the
-    /// flagship (Driver Safety, the Distracted Driving product), else the first.
-    private var featuredModeID: String? {
-        let presets = libraryCatalog.presets
-        if !customReplacesModes, presets.contains(where: { $0.id == activeBase }) { return activeBase }
-        if presets.contains(where: { $0.id == "driver_safety" }) { return "driver_safety" }
-        return presets.first?.id
+    /// The running variant, from the same report as `activeBase` (none known
+    /// while a local confirmation stands in for the cloud's report).
+    private var activeVariant: String? {
+        let reported = Preset.split(device.activePreset)
+        return reported.base == activeBase ? reported.variant : nil
     }
 
-    /// The library, edited rather than listed: the featured mode first and in
-    /// full, the modes this device can run next, and the ones its role rules
-    /// out last and quieter, each still openable to read why.
+    /// The compact picker: the running mode first, then the modes this device
+    /// can run, then the ones its role rules out (quieter, each still opening
+    /// Advanced to read why). One tap on a row switches to it with the
+    /// catalog's defaults; nothing reads as running until the device says so.
     private var modeLibrary: some View {
         let presets = libraryCatalog.presets
-        let featured = presets.first { $0.id == featuredModeID }
-        let rest = presets.filter { $0.id != featuredModeID }
-        let available = rest.filter { unavailableReason($0.id) == nil }
+        let running = presets.filter { !customReplacesModes && $0.id == activeBase }
+        let rest = presets.filter { customReplacesModes || $0.id != activeBase }
+        let available = running + rest.filter { unavailableReason($0.id) == nil }
         let unavailable = rest.filter { unavailableReason($0.id) != nil }
         return VStack(alignment: .leading, spacing: SD.Space.md) {
-            SDSectionHeader(title: "Monitoring modes")
+            VStack(alignment: .leading, spacing: 2) {
+                SDSectionHeader(title: "Monitoring modes")
+                Text("Tap a mode to switch with its standard settings. Advanced has each mode's settings.")
+                    .font(SD.Typography.caption)
+                    .foregroundStyle(SD.Colors.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
             // What is ACTUALLY running, when it is not one of the presets
             // below. The device reports this itself, so it cannot disagree
@@ -1148,14 +1279,10 @@ struct DeviceDetailView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            if let featured {
-                modeRow(featured, featured: true)
-            }
-
             if !available.isEmpty {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(available) { preset in
-                        modeRow(preset, featured: false)
+                        modeRow(preset)
                         if preset.id != available.last?.id { OrynRowDivider(inset: 28 + SD.Space.sm) }
                     }
                 }
@@ -1166,7 +1293,7 @@ struct DeviceDetailView: View {
                     SDEyebrow("Not available on this device")
                         .padding(.top, SD.Space.xs)
                     ForEach(unavailable) { preset in
-                        modeRow(preset, featured: false)
+                        modeRow(preset)
                         if preset.id != unavailable.last?.id { OrynRowDivider(inset: 28 + SD.Space.sm) }
                     }
                 }
@@ -1315,101 +1442,85 @@ struct DeviceDetailView: View {
             : ValidationPresentation.make(devicePresets?.state(for: preset.id)?.validationStatus ?? preset.validation.status)
     }
 
-    private func modeRow(_ preset: CatalogPreset, featured: Bool) -> some View {
+    private func modeRow(_ preset: CatalogPreset) -> some View {
         let state = rowState(preset)
-        return VStack(alignment: .leading, spacing: SD.Space.sm) {
-            HStack(alignment: featured ? .top : .center, spacing: SD.Space.xxs) {
-                modeRowButton(preset, state: state, featured: featured)
-                modeInfoButton(preset)
+        return VStack(alignment: .leading, spacing: SD.Space.xs) {
+            HStack(alignment: .center, spacing: SD.Space.xxs) {
+                modeRowButton(preset, state: state)
+                advancedButton(preset)
             }
             // Tuning variants, shown only for the mode currently running.
             if state.isSelected && !preset.variants.isEmpty {
-                variantChips(preset, featured: featured)
+                variantChips(preset)
             }
         }
-        .padding(featured ? SD.Space.md : 0)
-        .background {
-            if featured {
-                RoundedRectangle(cornerRadius: SD.Radius.camera, style: .continuous)
-                    .fill(SD.Colors.surface)
-            }
-        }
-        .sdZoomSource(.mode(preset.id), in: zoomNS,
-                      cornerRadius: featured ? SD.Radius.camera : SD.Radius.lg, enabled: zoomEnabled)
+        .sdZoomSource(.mode(preset.id), in: zoomNS, cornerRadius: SD.Radius.lg, enabled: zoomEnabled)
     }
 
-    /// One activation path: the row opens the preset's details, where its
-    /// capabilities (from the device), validation and settings are shown and
-    /// Activate waits for the device's own confirmation. A bare tap used to
-    /// switch at once, sending the base name and so dropping a running variant.
-    private func modeRowButton(_ preset: CatalogPreset, state: ModeRowState, featured: Bool) -> some View {
-        Button { presetSheet = preset } label: {
-            Group {
-                if featured {
-                    // The featured mode reads as a title block: its symbol and
-                    // state on one line, then its name and words at full width.
-                    VStack(alignment: .leading, spacing: SD.Space.sm) {
-                        HStack(alignment: .center, spacing: SD.Space.sm) {
-                            modeGlyph(preset.id, featured: true, active: state.isSelected,
-                                      unavailable: state.isUnavailable)
-                            modeStateGlyph(state)
-                            Spacer(minLength: 0)
-                        }
-                        modeRowText(preset, state: state, featured: true)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                } else {
-                    HStack(alignment: .center, spacing: SD.Space.sm) {
-                        modeGlyph(preset.id, featured: false, active: state.isSelected,
-                                  unavailable: state.isUnavailable)
-                        modeRowText(preset, state: state, featured: false)
-                        Spacer(minLength: SD.Space.xxs)
-                        modeStateGlyph(state)
-                    }
-                    .padding(.vertical, SD.Space.sm)
-                }
+    /// What one tap on a row does, by its state: switch (with the catalog's
+    /// defaults, no settings), retry a failed switch, or open Advanced for a
+    /// mode that already runs or that this device can't run (to read why).
+    private enum RowTap { case activate, advanced, none }
+
+    private func rowTap(_ state: ModeRowState) -> RowTap {
+        switch state {
+        case .inactive, .failed: .activate
+        case .active, .activeNotMonitoring, .activeUnconfirmed, .unavailable: .advanced
+        case .switching, .queuedOffline: .none
+        }
+    }
+
+    private func modeRowButton(_ preset: CatalogPreset, state: ModeRowState) -> some View {
+        let tap = rowTap(state)
+        return Button {
+            switch tap {
+            case .activate: Task { await runActivation(.init(base: preset.id)) }
+            case .advanced: presetSheet = preset
+            case .none: break
             }
+        } label: {
+            HStack(alignment: .center, spacing: SD.Space.sm) {
+                modeGlyph(preset.id, active: state.isSelected, unavailable: state.isUnavailable)
+                modeRowText(preset, state: state)
+                Spacer(minLength: SD.Space.xxs)
+                modeStateGlyph(state)
+            }
+            .padding(.vertical, SD.Space.sm)
             .contentShape(Rectangle())
         }
         .buttonStyle(SDUndimmedButtonStyle())
-        // Opens even when the preset can't be picked, so the reason can be
-        // read in full; the sheet's Activate is what is disabled.
+        .sensoryFeedback(.impact(weight: .light), trigger: pendingSwitch?.targetBase == preset.id) { _, new in new }
         // The row's state was a checkmark or spinner alone: said here too.
         .accessibilityValue(state.spokenValue)
-        .accessibilityHint("Opens what it detects, its settings and Activate")
+        .accessibilityHint({
+            switch tap {
+            case .activate:
+                if case .failed = state { return "Tries the switch again" }
+                return "Switches to this mode with its standard settings"
+            case .advanced: return state.isUnavailable ? "Opens why it isn't available here" : "Opens its advanced settings"
+            case .none: return ""
+            }
+        }())
         .accessibilityAddTraits(state.isSelected ? .isSelected : [])
         .accessibilityIdentifier("preset.row.\(preset.id)")
     }
 
-    private func modeRowText(_ preset: CatalogPreset, state: ModeRowState, featured: Bool) -> some View {
+    private func modeRowText(_ preset: CatalogPreset, state: ModeRowState) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            if featured, let context = ModeEditorial.context(preset.id) {
-                SDEyebrow(context, color: SD.Colors.textTertiary)
-                    .padding(.bottom, 2)
-            }
             // Unavailable reads quieter than the others, at a contrast that can
             // still be read (textDisabled is 3.9:1).
             Text(preset.title)
-                .font(featured ? SD.Typography.title : SD.Typography.body)
+                .font(SD.Typography.body)
                 .foregroundStyle(state.isUnavailable ? SD.Colors.textTertiary : SD.Colors.textPrimary)
                 .fixedSize(horizontal: false, vertical: true)
-            modeRowDetail(preset, state: state, featured: featured)
-            // How far it has been validated, from the catalog. Only "validated
-            // on device" is ever green; said quietly, once.
-            // Not for a mode this device can't run: its reason is the news.
-            if let validation = validation(preset), !state.isUnavailable {
-                Label(validation.chip, systemImage: validation.isValidated ? "checkmark.seal" : "seal")
-                    .font(SD.Typography.caption.weight(.medium))
-                    .foregroundStyle(validation.isValidated ? SD.Colors.success : SD.Colors.warning)
-                    .padding(.top, 2)
-            }
+            modeRowDetail(preset, state: state)
         }
     }
 
     /// The line under a mode's name: its state when that is the news, else what
     /// it watches for.
     @ViewBuilder
-    private func modeRowDetail(_ preset: CatalogPreset, state: ModeRowState, featured: Bool) -> some View {
+    private func modeRowDetail(_ preset: CatalogPreset, state: ModeRowState) -> some View {
         switch state {
         case .failed(let message):
             detailLine(message, SD.Colors.danger)
@@ -1425,13 +1536,15 @@ struct DeviceDetailView: View {
             detailLine(message, SD.Colors.warning)
         case .switching:
             detailLine("Switching — waiting for \(device.name) to confirm", SD.Colors.textSecondary)
-        case .inactive, .active:
+        case .active:
+            detailLine("Running on \(device.name)", SD.Colors.textSecondary)
+        case .inactive:
             if !preset.description.isEmpty {
                 Text(preset.description)
-                    .font(featured ? SD.Typography.callout : SD.Typography.caption)
-                    .foregroundStyle(featured ? SD.Colors.textSecondary : SD.Colors.textTertiary)
+                    .font(SD.Typography.caption)
+                    .foregroundStyle(SD.Colors.textTertiary)
                     .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .lineLimit(2)
             }
         }
     }
@@ -1444,38 +1557,43 @@ struct DeviceDetailView: View {
             .fixedSize(horizontal: false, vertical: true)
     }
 
-    /// Details, settings and validation. Enabled even when the preset can't be
-    /// picked, so the reason can be read in full.
-    private func modeInfoButton(_ preset: CatalogPreset) -> some View {
+    /// Advanced: settings, when it alerts, limitations, what it needs and how
+    /// far it has been tested. Never in the way of a switch, always reachable,
+    /// also for a mode that can't be picked here. (The old info button opened
+    /// the same sheet as the row; the row now switches.)
+    private func advancedButton(_ preset: CatalogPreset) -> some View {
         Button { presetSheet = preset } label: {
-            Image(systemName: "info.circle")
+            Image(systemName: "slider.horizontal.3")
                 .font(.system(size: 15))
                 .foregroundStyle(SD.Colors.textSecondary)
                 .frame(width: 44, height: 44)  // the minimum touch target
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(preset.title) details and settings")
+        .accessibilityLabel("\(preset.title) advanced settings")
+        .accessibilityHint("Settings, when it alerts, limitations, what it needs")
+        // The id the UI journeys open the sheet with (07, 23).
         .accessibilityIdentifier("preset.info.\(preset.id)")
     }
 
     /// The running mode's tuning variants. Selected from what the device
     /// reports, never from the tap.
-    private func variantChips(_ preset: CatalogPreset, featured: Bool) -> some View {
+    private func variantChips(_ preset: CatalogPreset) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: SD.Space.xs) {
                 ForEach(preset.variants) { variant in
                     variantChip(preset, variant)
                 }
             }
-            .padding(.leading, featured ? 0 : 28 + SD.Space.sm)
+            .padding(.leading, 28 + SD.Space.sm)
         }
     }
 
     private func variantChip(_ preset: CatalogPreset, _ variant: PresetVariantInfo) -> some View {
         let selected = (activeVariant ?? preset.variants.first?.id) == variant.id
         return Button {
-            setMode("\(preset.id):\(variant.id)")
+            guard !selected else { return }
+            Task { await runActivation(.init(base: preset.id, variant: variant.id)) }
         } label: {
             Text(variant.title)
                 .font(SD.Typography.caption.weight(.semibold))
@@ -1493,28 +1611,14 @@ struct DeviceDetailView: View {
         .accessibilityIdentifier("preset.variant.\(variant.id)")
     }
 
-    /// The mode's symbol: on a raised tile for the featured mode, bare in the
-    /// list. Bone when it runs, steel otherwise.
-    @ViewBuilder
-    private func modeGlyph(_ id: String, featured: Bool, active: Bool, unavailable: Bool) -> some View {
+    /// The mode's symbol. Bone when it runs, steel otherwise.
+    private func modeGlyph(_ id: String, active: Bool, unavailable: Bool) -> some View {
         let color = active ? SD.Colors.textPrimary : (unavailable ? SD.Colors.textTertiary : SD.Colors.textSecondary)
-        if featured {
-            Image(systemName: Preset.icon(for: id))
-                .font(.system(size: 19, weight: .regular))
-                .foregroundStyle(color)
-                .frame(width: 44, height: 44)
-                .background(
-                    RoundedRectangle(cornerRadius: SD.Radius.lg, style: .continuous)
-                        .fill(SD.Colors.surfaceRaised)
-                )
-                .accessibilityHidden(true)
-        } else {
-            Image(systemName: Preset.icon(for: id))
-                .font(.system(size: 15, weight: .regular))
-                .foregroundStyle(color)
-                .frame(width: 28)
-                .accessibilityHidden(true)
-        }
+        return Image(systemName: Preset.icon(for: id))
+            .font(.system(size: 15, weight: .regular))
+            .foregroundStyle(color)
+            .frame(width: 28)
+            .accessibilityHidden(true)
     }
 
     /// The row's state as a symbol (its words are in the row and its value).
@@ -1530,8 +1634,16 @@ struct DeviceDetailView: View {
             Image(systemName: "wifi.slash")
                 .foregroundStyle(SD.Colors.warning)
         case .failed:
-            Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(SD.Colors.danger)
+            // Inline Retry: the row's tap sends it again.
+            HStack(spacing: 4) {
+                Image(systemName: "arrow.clockwise")
+                Text("Retry")
+            }
+            .font(SD.Typography.caption.weight(.semibold))
+            .foregroundStyle(SD.Colors.textPrimary)
+            .padding(.horizontal, SD.Space.sm)
+            .frame(minHeight: 30)
+            .background(Capsule().fill(SD.Colors.surfaceRaised))
         case .activeNotMonitoring:
             // Selected, not protecting: never the green check.
             Image(systemName: "exclamationmark.circle.fill")
@@ -1580,10 +1692,13 @@ struct DeviceDetailView: View {
         }
         guard !devicePresetsMissing else { return }
         do {
-            devicePresets = try await state.backend.devicePresets(deviceID: device.id)
+            let fetched = try await state.backend.devicePresets(deviceID: device.id)
+            devicePresets = fetched
+            presetCommand = fetched.presetCommand
         } catch let error as APIError where error.endpointMissing {
             devicePresetsMissing = true
             devicePresets = nil
+            presetCommand = nil
         } catch {
             // Not kept: an old "available" must not outlive the answer. The
             // role in `status` stands in until the next load succeeds.
@@ -1782,86 +1897,63 @@ struct DeviceDetailView: View {
     // events are still loaded here: they drive `alertActive`, the
     // notification-tap → alert sheet, and the history row's summary.
 
+    /// Presentation's switch ("base" or "base:variant"): the same activation
+    /// as every other surface.
     private func setMode(_ name: String) {
-        // Only refuse a tap that would change nothing.
-        //
-        // This also required `switchingTo` to be empty, which latched: it was
-        // cleared only when the device echoed back the EXACT string, so on an
-        // offline or slow device — or whenever the device normalised the name,
-        // which "driver_safety" -> "driver_safety:teen_driver" does — it never
-        // cleared, and every mode row and variant chip silently returned for the
-        // rest of the session. The card simply stopped responding, with no
-        // press feedback and no message. That is the "I have to tap twice".
-        //
-        // A second tap re-targets instead. The server is last-write-wins on
-        // desired_preset, so an overlapping request is safe.
-        //
-        // "Change nothing" is NOT the same as "name equals device.activePreset".
-        // `activePreset` holds the last real preset the device ran even while AI
-        // Custom Monitoring is layered on top of it (custom rules replace the
-        // module, not the field) — so tapping that exact same mode row to exit
-        // custom monitoring and go back to it hit this guard and did literally
-        // nothing: no request sent, no error, no press feedback. That read as
-        // "the button doesn't work" rather than "already selected", and only for
-        // whichever preset happened to precede custom monitoring. The tap
-        // changes something real whenever custom monitoring is active, even if
-        // the target name matches — the device still has work to do (exit
-        // custom monitoring), so only skip the request when neither is true.
-        guard name != device.activePreset || customMonitoringActive else { return }
+        let parsed = Preset.split(name)
+        Task { await runActivation(.init(base: parsed.base, variant: parsed.variant)) }
+    }
 
-        let base = Preset.split(name).base
-        // A retry supersedes its own prior failure — otherwise ModeSwitchState
-        // would keep showing the OLD failure (it's checked before `pending`)
-        // right on top of the new attempt.
-        if failedSwitch?.targetBase == base { failedSwitch = nil }
+    /// The one way this screen switches mode (ModeActivation): the picker,
+    /// variant chips, Retry, presentation and the Advanced sheet all come
+    /// here. The transport is chosen once (the camera directly when it answers
+    /// this iPhone, else the cloud); "Switching" shows before any round trip;
+    /// the row reads running only once the DEVICE reports it. nil when the tap
+    /// would change nothing.
+    @discardableResult
+    private func runActivation(_ input: ModeActivation.Request) async -> ModeActivation.Result? {
+        // Only refuse a tap that would change nothing. A second tap re-targets
+        // (the server is last-write-wins), and tapping the mode that preceded
+        // AI Custom is real work (it ends custom monitoring), so it is sent.
+        let alreadyRunning = input.name == device.activePreset
+            || (input.variant == nil && localConfirmation?.base == input.base && activeBase == input.base)
+        guard !(input.changedSettings.isEmpty && !customMonitoringActive && alreadyRunning) else { return nil }
 
-        let requestedAt = Date()
-        // Set BEFORE the request is even sent: the row shows "switching"
-        // immediately, not after a round trip confirms the tap registered.
-        pendingSwitch = ModeSwitchState.PendingSwitch(targetBase: base, requestedAt: requestedAt)
-
-        let token = setModeGuard.begin()
-        // M12: directly to the camera when it answers this iPhone on this
-        // network. Its role floor still refuses an unsafe mode (409), and that
-        // reason is shown; success is the camera's own report of the mode.
-        if !state.isDemo, let hardwareID = device.hardwareId, LocalAccessCenter.shared.isReady(hardwareID) {
-            Task {
-                let result = await LocalAccessCenter.shared.setPreset(hardwareID, name: name)
-                guard setModeGuard.isLatest(token) else { return }
-                if pendingSwitch?.targetBase == base { pendingSwitch = nil }
-                switch result {
-                case .success(let outcome) where outcome.isConfirmed:
-                    failedSwitch = nil
-                case .success(let outcome):
-                    failedSwitch = ModeSwitchState.PendingSwitch(targetBase: base, requestedAt: requestedAt,
-                                                                 reason: outcome.text)
-                case .failure(let error):
-                    failedSwitch = ModeSwitchState.PendingSwitch(targetBase: base, requestedAt: requestedAt,
-                                                                 reason: error.message)
-                }
-                await reload()
-            }
-            return
+        var request = input
+        if request.knownCloudCommandID == nil, let command = presetCommand, command.isPending {
+            request.knownCloudCommandID = command.id
         }
-        Task {
-            do {
-                try await state.backend.setPreset(deviceID: device.id, preset: name)
-                guard setModeGuard.isLatest(token) else { return }
-                // Don't wait for the next 4s timer tick to find out whether it
-                // stuck — the entire point of this fix is that switching modes
-                // should feel fast, and a reload right after the command is
-                // accepted is most of that: see the latency notes in
-                // docs/ (mode-switch path) for where the remaining time goes.
-                await reload()
-            } catch {
-                guard setModeGuard.isLatest(token) else { return }
-                if pendingSwitch?.targetBase == base { pendingSwitch = nil }
-                // A refusal the backend explained (a coded error: the role
-                // forbids this mode, an unknown variant) is shown as said. A
-                // transport failure keeps the generic "Didn't switch".
-                let explained = (error as? APIError).flatMap { $0.code != nil ? $0.message : nil }
-                failedSwitch = ModeSwitchState.PendingSwitch(
-                    targetBase: base, requestedAt: requestedAt, reason: explained)
+        // A new tap supersedes any earlier failure: the old one no longer
+        // describes what the person is doing.
+        failedSwitch = nil
+        let token = setModeGuard.begin()
+        let transport = LiveModeActivationTransport(state: state, deviceID: device.id, hardwareID: device.hardwareId)
+        let result = await ModeActivation.activate(request, via: transport, onUpdate: { update in
+            guard setModeGuard.isLatest(token) else { return }
+            switch update {
+            case .started(let pending):
+                pendingSwitch = pending
+            case .finished(let result):
+                if case .confirmed(let confirmation, _) = result { localConfirmation = confirmation }
+                if case .sessionExpired(let message) = result { state.expireSession(message) }
+                let applied = ModeActivation.apply(result)
+                pendingSwitch = applied.pending
+                failedSwitch = applied.failure
+            }
+            announceModeStates()
+        })
+        if setModeGuard.isLatest(token) { await reload() }
+        return result
+    }
+
+    /// One VoiceOver sentence per mode-switch transition (ModeSwitchAnnouncer):
+    /// "Switching to X", "X is running", "X didn't switch. <why>". The first
+    /// state seen for a mode is only remembered.
+    private func announceModeStates() {
+        for preset in libraryCatalog.presets {
+            let phase = ModeSwitchState.phase(rowState(preset), pending: pendingSwitch, failure: failedSwitch)
+            if let sentence = announcer.announcement(mode: preset.id, title: preset.title, phase: phase) {
+                AccessibilityNotification.Announcement(sentence).post()
             }
         }
     }
@@ -1886,17 +1978,21 @@ struct DeviceDetailView: View {
             }
             device = fresh
             now = Date()
-            syncPendingSwitch(from: fresh, reloadStartedAt: reloadStartedAt)
             settleProtection()
+            // The library, the device's availability and the mode request's
+            // lifecycle (preset_command). Each says "not supported by this
+            // server" on its own when the endpoint is missing, and none of
+            // them fails the screen. Before the switch is reconciled: the
+            // lifecycle, not desired_preset, says whether it is still going.
+            await loadPresetLibrary()
+            guard reloadGuard.isLatest(token) else { return }
+            reconcileSwitch(from: fresh, reloadStartedAt: reloadStartedAt)
+            announceModeStates()
             let fetchedEvents = try await state.backend.events(deviceID: device.id, limit: 200)
             guard reloadGuard.isLatest(token) else { return }
             // Merged like Activity (M8.3 EventFeed): one copy per event, a
             // newer alert report never replaced by a stale poll, newest first.
             events = EventFeed.merge(events, fetchedEvents)
-            // The library, the device's availability and its rules. Each says
-            // "not supported by this server" on its own when the endpoint is
-            // missing, and none of them fails the screen.
-            await loadPresetLibrary()
             await loadRules()
             // The notifier dedupes by event id, so calling this on every poll
             // announces each alert exactly once.
@@ -1916,42 +2012,27 @@ struct DeviceDetailView: View {
         if reloadGuard.isLatest(token) { hasLoaded = true }
     }
 
-    /// Reconcile this app instance's optimistic "I just tapped this" state
-    /// against the server's own authoritative record of what's still
-    /// outstanding (`desiredPreset`) — the same field cloud/app.py's
-    /// convergence logic clears once the device actually confirms, already
-    /// alias- and custom-monitoring-aware. Trusting it here means this view
-    /// never has to duplicate that reasoning, and it's also what lets
-    /// `pendingSwitch` correctly reflect a mode change made from somewhere
-    /// else (another client, the on-device dashboard) rather than only ever
-    /// tracking this app's own taps.
-    private func syncPendingSwitch(from fresh: Device, reloadStartedAt: Date) {
-        guard ModeSwitchState.shouldSyncPendingSwitch(current: pendingSwitch, reloadStartedAt: reloadStartedAt) else {
-            return  // a newer optimistic tap exists; this fetch predates it and must not touch it
+    /// Reconcile the tracked switch with the server's own record of it
+    /// (ModeSwitchState.reconcile): the backend's preset_command when it has
+    /// one, else desired_preset as before. A request the backend says is over
+    /// never re-arms "Switching" (A1-2, BE-2); a switch made over the local
+    /// link is settled by the camera's answer, never by a cloud snapshot
+    /// (A1-6); a tap made after this reload began is left alone.
+    private func reconcileSwitch(from fresh: Device, reloadStartedAt: Date) {
+        let refusal = pendingSwitch.flatMap {
+            DeviceRefusal.forPreset($0.targetBase, status: fresh.status, since: $0.requestedAt)
         }
-        // The device (or the backend for it) refused the switch: show its
-        // reason now, instead of a spinner that ends in a generic timeout.
-        if let pending = pendingSwitch,
-           let reason = DeviceRefusal.forPreset(pending.targetBase, status: fresh.status, since: pending.requestedAt) {
-            failedSwitch = ModeSwitchState.PendingSwitch(targetBase: pending.targetBase,
-                                                         requestedAt: pending.requestedAt, reason: reason)
-            pendingSwitch = nil
-            return
+        let reconciled = ModeSwitchState.reconcile(
+            pending: pendingSwitch, failure: failedSwitch, desiredPreset: fresh.desiredPreset,
+            command: presetCommand, deviceRefusal: refusal, reloadStartedAt: reloadStartedAt, now: Date())
+        pendingSwitch = reconciled.pending
+        failedSwitch = reconciled.failure
+        // The cloud has caught up with the camera (or the hold ran out).
+        if let local = localConfirmation,
+           Preset.split(fresh.activePreset).base == local.base
+            || Date().timeIntervalSince(local.at) > ModeSwitchState.localConfirmationHold {
+            localConfirmation = nil
         }
-        guard let desired = fresh.desiredPreset else {
-            pendingSwitch = nil  // nothing outstanding server-side
-            return
-        }
-        let desiredBase = Preset.split(desired).base
-        if pendingSwitch?.targetBase == desiredBase {
-            return  // still the switch we're already tracking — keep its original timestamp for the timeout
-        }
-        // The server has an outstanding command this view wasn't already
-        // tracking — most often this app's own request having just landed
-        // server-side, occasionally another client's. Either way the server
-        // is authoritative for WHAT is pending; "now" is the best available
-        // timestamp for something first noticed this moment.
-        pendingSwitch = ModeSwitchState.PendingSwitch(targetBase: desiredBase, requestedAt: Date())
     }
 }
 

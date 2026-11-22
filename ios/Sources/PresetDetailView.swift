@@ -1,12 +1,16 @@
 import SwiftUI
 
-/// One preset from the library: what it watches for, what it needs, how far it
-/// has been validated, its settings, and the button that activates it.
+/// Advanced, for one mode: its settings, when it alerts, its limitations,
+/// what it needs on this device and how far it has been tested, with the
+/// switch pinned to the bottom of the screen.
 ///
-/// Everything here comes from the backend's catalog (GET /v1/presets) and the
-/// device's own answer (GET /v1/devices/{id}/presets). Activation is
-/// POST /v1/devices/{id}/preset with the settings as edited; nothing reads as
-/// applied until the device reports it.
+/// A mode is switched with one tap in the device screen's picker; this sheet
+/// is for changing how it runs, never a step on the way to switching (audit
+/// A1-7, A6-7). Everything here comes from the backend's catalog
+/// (GET /v1/presets) and the device's own answer (GET /v1/devices/{id}/presets).
+/// The switch goes through the device screen's one activation (ModeActivation,
+/// `onActivate`), with only the settings that mean something; nothing reads
+/// as applied until the device reports it.
 struct PresetDetailView: View {
     @EnvironmentObject private var state: AppState
     @Environment(\.dismiss) private var dismiss
@@ -20,10 +24,22 @@ struct PresetDetailView: View {
     /// Why it can't be picked when the per-device endpoint is missing (from
     /// the device's role in `status`), else nil.
     let legacyUnavailableReason: String?
+    /// The mode and variant the device screen says the device runs.
+    let activeBase: String
+    let activeVariant: String?
+    /// This mode's row on the device screen (switching, failed, running...),
+    /// kept current by the device screen's reloads.
+    let rowState: ModeRowState
+    /// The device screen's one activation (ModeActivation). nil when there
+    /// was nothing to change.
+    let onActivate: (ModeActivation.Request) async -> ModeActivation.Result?
     /// Reload the device screen after a change.
     let onApplied: () async -> Void
 
     @State private var values: [String: JSONValue] = [:]
+    /// The form as it opened (the device's current settings), so only what
+    /// the person changed counts as a change.
+    @State private var initialValues: [String: JSONValue] = [:]
     @State private var sending = false
     @State private var errorMessage: String?
     /// What happened after the server accepted the change.
@@ -57,7 +73,15 @@ struct PresetDetailView: View {
     }
 
     private var isActive: Bool {
-        deviceState?.active ?? (Preset.split(device.activePreset).base == preset.id && device.customRules != .replacing)
+        rowState.isSelected || (deviceState?.active ?? (activeBase == preset.id && device.customRules != .replacing))
+    }
+
+    /// The person changed something in the form.
+    private var settingsChanged: Bool {
+        preset.settings.contains { setting in
+            guard let now = values[setting.key] else { return false }
+            return initialValues[setting.key].map { !PresetSettingsForm.same(now, $0) } ?? true
+        }
     }
 
     private var validation: ValidationPresentation {
@@ -73,21 +97,28 @@ struct PresetDetailView: View {
                     VStack(alignment: .leading, spacing: SD.Space.md) {
                         header
                         notices
-                        if isActive { monitoringCard }
+                        if isActive { monitoringLine }
                     }
+                    if !preset.settings.isEmpty { settingsCard }
+                    if !preset.temporalPolicies.isEmpty { policiesCard }
+                    if !preset.limitations.isEmpty { limitationsCard }
                     if !preset.requiredCapabilities.isEmpty || !preset.optionalCapabilities.isEmpty
                         || !preset.hardware.isEmpty {
                         requirementsCard
                     }
                     validationCard
-                    if !preset.temporalPolicies.isEmpty { policiesCard }
-                    if !preset.limitations.isEmpty { limitationsCard }
-                    if !preset.settings.isEmpty { settingsCard }
-                    actionSection
                 }
                 .padding(.horizontal, SD.Space.md)
                 .padding(.top, SD.Space.xs)
                 .padding(.bottom, SD.Space.xl)
+            }
+            // The switch stays in reach however far the sections scroll.
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                actionSection
+                    .padding(.horizontal, SD.Space.md)
+                    .padding(.top, SD.Space.sm)
+                    .padding(.bottom, SD.Space.sm)
+                    .background(SD.Colors.background)
             }
             .orynScreen()
             .navigationTitle(preset.title)
@@ -99,7 +130,15 @@ struct PresetDetailView: View {
         .tint(SD.Colors.accent)
         .presentationBackground(SD.Colors.background)
         .onAppear {
-            values = PresetSettingsForm.initialValues(preset.settings, current: deviceState?.settings ?? [:])
+            let start = PresetSettingsForm.initialValues(preset.settings, current: deviceState?.settings ?? [:])
+            values = start
+            initialValues = start
+        }
+        // The device screen's row is the authority on how the switch ended:
+        // a refusal or timeout from the backend ends the wait here too.
+        .onChange(of: rowState) { _, new in
+            guard case .waiting? = outcome else { return }
+            if case .failed(let text) = new { outcome = .refused(text) }
         }
         .task { tiers = try? await state.backend.capabilityTiers() }
         // After the zoom has settled: lines that animate while the sheet is
@@ -180,7 +219,7 @@ struct PresetDetailView: View {
     }
 
     private var validationCard: some View {
-        section("Validation") {
+        section("How far this has been tested") {
             Label(validation.chip, systemImage: validation.isValidated ? "checkmark.seal" : "seal")
                 .font(SD.Typography.label)
                 .foregroundStyle(validation.isValidated ? SD.Colors.success : SD.Colors.warning)
@@ -212,45 +251,32 @@ struct PresetDetailView: View {
         tiers?.entries(forKinds: preset.requiredCapabilities + preset.optionalCapabilities) ?? []
     }
 
-    /// What the device is doing now with this preset: its own monitoring state,
-    /// as the device screen's readout says it.
-    private var monitoringCard: some View {
+    /// What the device is doing now with this mode, in one line: the device
+    /// screen's card says it in full.
+    private var monitoringLine: some View {
         let presentation = MonitoringStatusPresentation.make(status: device.status, online: device.isLive())
-        let impaired = PerceptionPresentation.degradedSummary(
-            device.status?.perception, live: device.isLive())
         let label = presentation?.label ?? "Status unknown"
-        // The device screen's readout symbol and colour: a stopped device is
-        // paused on purpose (steel pause), not a caution.
         let kind = presentation?.phase.instrumentKind ?? .unknown
-        return VStack(alignment: .leading, spacing: SD.Space.xs) {
-            HStack(spacing: SD.Space.xs) {
-                Image(systemName: InstrumentState.symbol(kind))
-                    .font(.system(size: 17, weight: .medium))
-                    .foregroundStyle(kind.tint)
+        return HStack(alignment: .firstTextBaseline, spacing: SD.Space.xs) {
+            Image(systemName: InstrumentState.symbol(kind))
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(kind.tint)
+            VStack(alignment: .leading, spacing: 2) {
                 Text(label)
-                    .font(SD.Typography.readout)
+                    .font(SD.Typography.label)
                     .foregroundStyle(SD.Colors.textPrimary)
-            }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(label)
-            .accessibilityIdentifier("preset.monitoring")
-            Text(presentation?.detail ?? "This server doesn't report the device's monitoring state.")
-                .font(SD.Typography.callout)
-                .foregroundStyle(SD.Colors.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-            if let impaired {
-                Label(impaired, systemImage: "exclamationmark.triangle")
-                    .font(SD.Typography.caption)
-                    .foregroundStyle(SD.Colors.warning)
-                    .fixedSize(horizontal: false, vertical: true)
+                if let detail = presentation?.detail, detail != label {
+                    Text(detail)
+                        .font(SD.Typography.caption)
+                        .foregroundStyle(SD.Colors.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
-        .padding(SD.Space.md)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: SD.Radius.camera, style: .continuous)
-                .fill(SD.Colors.surface)
-        )
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+        .accessibilityValue(presentation?.detail ?? "")
+        .accessibilityIdentifier("preset.monitoring")
     }
 
     /// What it needs, each checked against what THIS device reports: working,
@@ -277,14 +303,19 @@ struct PresetDetailView: View {
         }
     }
 
+    /// One requirement, in the shared words (CapabilityCheck.line): "Working"
+    /// only when the device uses it now, "Ready, not in use now" when it is
+    /// idle (audit A1-9), and the device's reason when it is not working.
     private func capabilityLine(_ check: CapabilityCheck) -> some View {
-        let shown: (text: String, color: Color, icon: String) = {
+        let line = check.line
+        let shown: (color: Color, icon: String) = {
             switch check.verdict {
-            case .available: return ("Working", SD.Colors.success, "checkmark.circle.fill")
-            case .unavailable(let why): return ("Not working — \(why)", SD.Colors.danger, "xmark.octagon.fill")
-            case .unknown(let why): return ("Unknown — \(why)", SD.Colors.textTertiary, "questionmark.circle")
-            case .starting(let what): return (what, SD.Colors.warning, "hourglass")
-            case .paused(let what): return (what, SD.Colors.textSecondary, "pause.circle")
+            case .available: return check.notInUse ? (SD.Colors.textSecondary, "circle.dashed")
+                                                   : (SD.Colors.success, "checkmark.circle.fill")
+            case .unavailable: return (SD.Colors.danger, "xmark.octagon.fill")
+            case .unknown: return (SD.Colors.textTertiary, "questionmark.circle")
+            case .starting: return (SD.Colors.warning, "hourglass")
+            case .paused: return (SD.Colors.textSecondary, "pause.circle")
             }
         }()
         return HStack(alignment: .firstTextBaseline, spacing: SD.Space.sm) {
@@ -296,7 +327,7 @@ struct PresetDetailView: View {
                 Text(check.title + (check.required ? "" : " (optional)"))
                     .font(SD.Typography.body)
                     .foregroundStyle(SD.Colors.textPrimary)
-                Text(shown.text)
+                Text(line.text)
                     .font(SD.Typography.caption)
                     .foregroundStyle(SD.Colors.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -413,6 +444,17 @@ struct PresetDetailView: View {
 
     // MARK: Activate
 
+    /// What the pinned button does and says.
+    private var actionTitle: String {
+        if isActive { return settingsChanged ? "Save settings" : "Running on \(device.name)" }
+        return "Switch to \(preset.title)"
+    }
+
+    private var actionDisabled: Bool {
+        sending || availability.blocksSelection || !problems.isEmpty || (isActive && !settingsChanged)
+            || rowState == .switching || rowState == .queuedOffline
+    }
+
     @ViewBuilder
     private var actionSection: some View {
         VStack(alignment: .leading, spacing: SD.Space.xs) {
@@ -462,21 +504,19 @@ struct PresetDetailView: View {
                 if sending {
                     ProgressView().tint(SD.Colors.textOnAccent)
                 } else {
-                    Text(isActive ? (preset.settings.isEmpty ? "Already running" : "Save settings")
-                                  : "Switch to \(preset.title)")
+                    Text(actionTitle)
                 }
             }
             .buttonStyle(SDButtonStyle(kind: .primary))
-            .disabled(sending || availability.blocksSelection || !problems.isEmpty
-                      || (isActive && preset.settings.isEmpty))
+            .disabled(actionDisabled)
             .sensoryFeedback(.impact(weight: .medium), trigger: activateTaps)
             .accessibilityIdentifier("preset.activate")
             if availability.blocksSelection {
-                Text("This preset can't be selected on \(device.name).")
+                Text("This mode can't be selected on \(device.name).")
                     .font(SD.Typography.caption)
                     .foregroundStyle(SD.Colors.textTertiary)
             } else {
-                Text("Nothing changes until the device confirms it. Alerts from this preset are only as good as its validation above.")
+                Text("Nothing changes until \(device.name) confirms it.")
                     .font(SD.Typography.caption)
                     .foregroundStyle(SD.Colors.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -488,26 +528,33 @@ struct PresetDetailView: View {
         sending = true
         errorMessage = nil
         outcome = nil
+        // Only what means something (PresetSettingsForm.payload): an untouched
+        // form on defaults sends no settings, so the switch can go straight to
+        // the camera and the name stays short (audit A1-1).
+        let payload = PresetSettingsForm.payload(preset.settings, values: values, initial: initialValues)
         // Keep the variant the device runs when only settings change.
-        let active = Preset.split(device.activePreset)
-        let name = isActive && active.base == preset.id ? (device.activePreset ?? preset.id) : preset.id
-        let payload = PresetSettingsForm.payload(preset.settings, values: values)
+        let request = ModeActivation.Request(base: preset.id, variant: isActive ? activeVariant : nil,
+                                             changedSettings: payload)
         let requestedAt = Date()
         Task {
             defer { sending = false }
-            do {
-                _ = try await state.backend.activatePreset(deviceID: device.id, preset: name, settings: payload)
+            guard let result = await onActivate(request) else { return }
+            switch result {
+            case .confirmed(_, let message):
+                // The camera's own answer over the local link.
+                outcome = .confirmed("\(message) (direct, on this network)", .ok)
+                initialValues = values
+            case .awaitingDevice:
                 outcome = .waiting("Sent. Waiting for \(device.name) to confirm…")
-                await onApplied()
                 await confirm(payload: payload, since: requestedAt)
-            } catch let error as APIError where error.isAuthFailure {
-                state.expireSession(error.message)
-            } catch let error as APIError {
-                errorMessage = error.endpointMissing
-                    ? ServerSupport.notSupported
-                    : PresetActivationError.message(code: error.code, detail: error.message)
-            } catch {
-                errorMessage = error.localizedDescription
+            case .failed(let failure):
+                if failure.failureKind == .transport, failure.reason == nil {
+                    errorMessage = "Couldn't reach \(device.name) or the server. Nothing changed — try again."
+                } else {
+                    outcome = .refused(failure.reason ?? "Didn't switch — try again")
+                }
+            case .sessionExpired:
+                break  // the device screen sends the person to sign in
             }
         }
     }
@@ -519,6 +566,8 @@ struct PresetDetailView: View {
         let deadline = Date().addingTimeInterval(ModeSwitchState.switchTimeout)
         while Date() < deadline {
             try? await Task.sleep(for: .seconds(2))
+            // The device screen already ended it (refused, timed out).
+            guard case .waiting? = outcome else { return }
             guard let fresh = try? await state.backend.devices().first(where: { $0.id == device.id }) else { continue }
             var settingsConfirmed = true
             if !payload.isEmpty {
@@ -535,6 +584,7 @@ struct PresetDetailView: View {
                 continue
             case .confirmed:
                 outcome = .confirmed(status.text, status.tone)
+                initialValues = values
             case .notMonitoring:
                 outcome = .notMonitoring(status.text, status.tone)
             case .refused:
@@ -543,6 +593,8 @@ struct PresetDetailView: View {
             await onApplied()
             return
         }
-        outcome = .unconfirmed("Saved on the server, but \(device.name) hasn't confirmed yet. It applies the change on its next check-in.")
+        // No promise that it will apply: the backend may give up on it too.
+        // The device screen's row says how it ends.
+        outcome = .unconfirmed("\(device.name) hasn't confirmed yet. The device screen shows whether it switches.")
     }
 }

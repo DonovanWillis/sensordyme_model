@@ -255,5 +255,59 @@ do {
     check(odd != nil && odd?.cameraMode == nil, "a malformed camera_mode is dropped, not fatal")
 }
 
+print("\nplain reasons (audit A6-5, PI-4):")
+do {
+    let aplay = "alert output sound unavailable: last playback failed: aplay exited 1: aplay: main:831: audio open error: Unknown error 524"
+    let plain = DeviceReasonText.plain(aplay)
+    check(plain == "the speaker can't play: no speaker or audio device is connected", "aplay 524 is speaker copy (got \(plain))")
+    check(!plain.contains("aplay") && !plain.contains("524") && !plain.contains("main:831"), "no log text in the sentence")
+    let degraded = present(status("degraded", reasons: [aplay]))
+    check(degraded?.label == "Degraded", "still Degraded: the reason is reworded, never hidden")
+    check(degraded?.detail == "Degraded — the speaker can't play: no speaker or audio device is connected",
+          "the readout's sentence is the plain one (got \(degraded?.detail ?? "nil"))")
+    check(DeviceReasonText.plain("alert output gpio_buzzer unavailable: gpio write failed") == "the buzzer isn't working",
+          "another output is named, not explained as audio")
+    check(DeviceReasonText.plain("aplay: audio open error: No such device") == "the speaker can't play: no speaker or audio device is connected",
+          "a bare aplay failure is speaker copy too")
+    check(DeviceReasonText.plain("face: starting") == CapabilityHealth.humanReason("face: starting"), "starting reasons keep their wording")
+    check(DeviceReasonText.plain("camera: no new frame for 12.3s") == "camera: no new frame for 12.3s", "an unknown reason passes through unchanged")
+    check(DeviceReasonText.plain("") == "", "empty stays empty")
+}
+
+print("\nalert output line (audit A6-9):")
+do {
+    let aplay = "alert output sound unavailable: last playback failed: aplay exited 1: aplay: main:831: audio open error: Unknown error 524"
+    var s = status("degraded", reasons: [aplay])
+    s.capabilities = .init(available: ["audible_alert", "camera"])
+    let line = AlertOutputPresentation.make(status: s, online: true)
+    check(line?.tone == .caution, "a sink down with another ready is a caution, never ok")
+    check(line?.text.contains("speaker can't play") == true && line?.text.contains("another output reports ready") == true,
+          "says the speaker is down and another output is ready (got \(line?.text ?? "nil"))")
+    var none = status("degraded", reasons: [aplay])
+    none.capabilities = .init(impaired: [.init(name: "audible_alert", reason: nil)])
+    let down = AlertOutputPresentation.make(status: none, online: true)
+    check(down?.tone == .critical && down?.text.hasPrefix("Alert sound: not working") == true,
+          "no audible output at all is critical (got \(down?.text ?? "nil"))")
+    var fine = status("ready")
+    fine.capabilities = .init(available: ["audible_alert"])
+    let ok = AlertOutputPresentation.make(status: fine, online: true)
+    check(ok?.tone == .neutral && ok?.text == "Alert sound: the device reports it ready", "ready is the device's word, neutral")
+    check(AlertOutputPresentation.make(status: s, online: false) == nil, "nothing claimed while offline")
+    check(AlertOutputPresentation.make(status: status("ready", stale: true), online: true) == nil, "nothing claimed on stale status")
+    check(AlertOutputPresentation.make(status: status("ready"), online: true) == nil, "nothing said when the device says nothing")
+}
+
+print("\nstale desired_preset (audit BE-2):")
+do {
+    check(!PendingModeCheck.stillPending(wanted: "driver_safety", desiredPreset: "elderly_monitoring", activePreset: "elderly_monitoring"),
+          "another mode's leftover desired_preset is not this switch")
+    check(PendingModeCheck.stillPending(wanted: "driver_safety", desiredPreset: "driver_safety@drowsy_seconds=2", activePreset: "elderly_monitoring"),
+          "this mode, not yet running, is pending")
+    check(!PendingModeCheck.stillPending(wanted: "driver_safety", desiredPreset: "driver_safety:strict", activePreset: "driver_safety:strict"),
+          "running already: not pending")
+    check(!PendingModeCheck.stillPending(wanted: "driver_safety", desiredPreset: nil, activePreset: "elderly_monitoring"),
+          "nothing stored: not pending")
+}
+
 print(failures == 0 ? "\nall passed" : "\n\(failures) FAILED")
 exit(failures == 0 ? 0 : 1)

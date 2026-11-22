@@ -235,6 +235,11 @@ def test_only_the_tier_mapping_can_say_validated_for_production():
                    if re.search(r"validated for production|production_validated", p.read_text(), re.IGNORECASE))
     assert users == ["CapabilityTier.swift"], users
     text = (sources / "CapabilityTier.swift").read_text()
-    # The one green path needs all three: the tier, the backend's flag, and a shipping model.
-    assert 'case .productionPermitted where entry.productionValidated:' in text
-    assert 'if !shipping {' in text.split("switch entry.tier")[0]
+    # The one green path needs all three: the tier, the backend's flag, and a shipping
+    # model. It lives in EvidenceRung(entry:), the only place that yields the top rung.
+    assert ('if entry.tier == .productionPermitted, entry.productionValidated, '
+            'entry.modelDeployment == "shipping" {\n            self = .validatedForProduction') in text
+    assert text.count("self = .validatedForProduction") == 1
+    # A research (non-shipping) model is labelled before any rung is consulted.
+    make = text.split("static func make(_ entry: CapabilityTierEntry)")[1]
+    assert make.index('guard entry.modelDeployment == "shipping" else {') < make.index("EvidenceRung(entry: entry)")

@@ -74,6 +74,121 @@ struct CapabilityTiersResponse: Decodable, Equatable, Sendable {
     }
 }
 
+// MARK: - One ladder for both taxonomies
+
+/// The one evidence ladder the app speaks, lowest first. Both taxonomies the
+/// backend sends land on it: the product capability tiers above (also what a
+/// device node reports as `validation`), and the model-card evidence levels a
+/// preset carries as `validation_status` (unevaluated, benchmarked_offline,
+/// evaluated_in_domain, validated_on_device). The two raw vocabularies do not
+/// overlap, so a string from either maps unambiguously.
+///
+/// Green is allowed only from `verifiedOnDevice` up; anything below, and
+/// anything unknown, is never green.
+enum EvidenceRung: Int, Comparable, CaseIterable, Sendable {
+    case unknown = 0
+    case codeOnly
+    case simulatedTests
+    case imageBenchmark
+    case videoEvidence
+    case verifiedOnDevice
+    case validatedForProduction
+
+    static func < (a: EvidenceRung, b: EvidenceRung) -> Bool { a.rawValue < b.rawValue }
+
+    /// The rung for a product capability tier. `production_permitted` alone
+    /// (without the backend's production_validated flag and a shipping model)
+    /// is only device-verified: see `init(entry:)` for the full claim.
+    init(tier: CapabilityTier) {
+        switch tier {
+        case .existsInCode: self = .codeOnly
+        case .syntheticTests: self = .simulatedTests
+        case .imageLevelBenchmark: self = .imageBenchmark
+        case .videoEvidence: self = .videoEvidence
+        case .deviceVerified, .productionPermitted: self = .verifiedOnDevice
+        case .unknown: self = .unknown
+        }
+    }
+
+    /// The rung for a preset's model-card `validation_status`.
+    init(validationStatus raw: String?) {
+        switch raw {
+        case "unevaluated": self = .codeOnly
+        case "benchmarked_offline": self = .imageBenchmark
+        case "evaluated_in_domain": self = .videoEvidence
+        case "validated_on_device": self = .verifiedOnDevice
+        default: self = .unknown
+        }
+    }
+
+    /// Either vocabulary (a node's `validation` has been seen in both). Never
+    /// reaches `validatedForProduction`: a bare string cannot carry the
+    /// production flag.
+    init(anyRaw raw: String?) {
+        let tier = CapabilityTier(raw: raw)
+        self = tier == .unknown ? EvidenceRung(validationStatus: raw) : EvidenceRung(tier: tier)
+    }
+
+    /// The full claim for a registry entry: production only for a shipping
+    /// model at production_permitted that the backend marks production_validated.
+    init(entry: CapabilityTierEntry) {
+        if entry.tier == .productionPermitted, entry.productionValidated, entry.modelDeployment == "shipping" {
+            self = .validatedForProduction
+        } else {
+            self = EvidenceRung(tier: entry.tier)
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .unknown: "Validation unknown"
+        case .codeOnly: "Code only"
+        case .simulatedTests: "Simulated tests"
+        case .imageBenchmark: "Image benchmark"
+        case .videoEvidence: "Video evidence"
+        case .verifiedOnDevice: "Verified on device"
+        case .validatedForProduction: "Validated for production"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .unknown: "This server doesn't say how far this has been checked."
+        case .codeOnly: "Implemented, not yet measured."
+        case .simulatedTests: "Checked with simulated inputs only."
+        case .imageBenchmark: "Measured offline on still photos. Not checked on video or on a device."
+        case .videoEvidence: "Measured on recorded video. Not checked on a device."
+        case .verifiedOnDevice: "Checked on SensorDyme hardware. Not yet approved for production."
+        case .validatedForProduction: "Verified on SensorDyme hardware and approved for use."
+        }
+    }
+
+    /// The only gate for a green (success) colour on validation.
+    var mayShowGreen: Bool { self >= .verifiedOnDevice }
+}
+
+/// What to say about validation across the whole catalog, once, instead of a
+/// "Not yet validated" on every row.
+enum EvidenceLadder {
+    /// One notice for a list of modes, or nil when every mode is verified on a
+    /// device (or there is nothing to say). Unknown counts as not verified.
+    static func catalogNotice(_ rungs: [EvidenceRung]) -> String? {
+        guard !rungs.isEmpty else { return nil }
+        let verified = rungs.filter(\.mayShowGreen).count
+        if verified == rungs.count { return nil }
+        if verified == 0 {
+            return "No mode is validated on a device yet. Each mode shows how far it has been tested."
+        }
+        return "\(verified) of \(rungs.count) modes are verified on a device. "
+            + "The others show how far they have been tested."
+    }
+
+    /// The same, from presets' raw `validation_status` strings.
+    static func catalogNotice(validationStatuses: [String?]) -> String? {
+        catalogNotice(validationStatuses.map(EvidenceRung.init(validationStatus:)))
+    }
+}
+
 /// What to say about one capability's tier.
 struct CapabilityTierPresentation: Equatable {
     let chip: String
@@ -82,42 +197,17 @@ struct CapabilityTierPresentation: Equatable {
     /// also marks production_validated. The views colour nothing else green.
     let isProductionValidated: Bool
 
+    /// The rung on the one ladder; nil for a research-only (non-shipping) model.
+    var rung: EvidenceRung? = nil
+
     static func make(_ entry: CapabilityTierEntry) -> CapabilityTierPresentation {
-        let shipping = entry.modelDeployment == "shipping"
-        if !shipping {
+        guard entry.modelDeployment == "shipping" else {
             return .init(chip: "Research only",
                          detail: "An experiment. Not part of what this device runs.",
-                         isProductionValidated: false)
+                         isProductionValidated: false, rung: nil)
         }
-        switch entry.tier {
-        case .productionPermitted where entry.productionValidated:
-            return .init(chip: "Validated for production",
-                         detail: "Verified on SensorDyme hardware and approved for use.",
-                         isProductionValidated: true)
-        case .productionPermitted, .deviceVerified:
-            return .init(chip: "Verified on device",
-                         detail: "Checked on SensorDyme hardware. Not yet approved for production.",
-                         isProductionValidated: false)
-        case .videoEvidence:
-            return .init(chip: "Not yet validated",
-                         detail: "Measured on recorded video, not yet on a device.",
-                         isProductionValidated: false)
-        case .imageLevelBenchmark:
-            return .init(chip: "Not yet validated",
-                         detail: "Only measured on public still photos. Not checked on video or on a device.",
-                         isProductionValidated: false)
-        case .syntheticTests:
-            return .init(chip: "Not yet validated",
-                         detail: "Only checked with simulated inputs. Treat its alerts as unproven.",
-                         isProductionValidated: false)
-        case .existsInCode:
-            return .init(chip: "Not yet validated",
-                         detail: "Implemented but not measured.",
-                         isProductionValidated: false)
-        case .unknown:
-            return .init(chip: "Validation unknown",
-                         detail: "This server doesn't say how far this has been checked.",
-                         isProductionValidated: false)
-        }
+        let rung = EvidenceRung(entry: entry)
+        return .init(chip: rung.label, detail: rung.detail,
+                     isProductionValidated: rung == .validatedForProduction, rung: rung)
     }
 }

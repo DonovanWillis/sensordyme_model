@@ -99,6 +99,14 @@ struct InstrumentState: Equatable {
                                live: presence.isOnline)
     }
 
+    /// The active-monitoring card's heading: the mode, and its variant when
+    /// the device runs a named one ("Driver Safety · Strict"). The variant is
+    /// the device's report, never the tap.
+    static func modeHeading(title: String, variantTitle: String?) -> String {
+        guard let variantTitle, !variantTitle.isEmpty, variantTitle != title else { return title }
+        return "\(title) · \(variantTitle)"
+    }
+
     static func symbol(_ kind: Kind) -> String {
         switch kind {
         case .connecting: "antenna.radiowaves.left.and.right"

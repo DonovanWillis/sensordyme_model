@@ -395,7 +395,7 @@ struct MonitoringStatusPresentation: Equatable {
         guard let status else {
             return online ? nil : unknown("the device isn't reporting")
         }
-        let reason = status.reasons?.first(where: { !$0.isEmpty }).map(CapabilityHealth.humanReason)
+        let reason = status.reasons?.first(where: { !$0.isEmpty }).map(DeviceReasonText.plain)
         // `online` and `stale` use the same 30 s window on the backend; either
         // one alone is enough to stop trusting the last report. Stale health
         // evidence on a live link (M8.1) is the same: never "All clear".
@@ -637,6 +637,114 @@ enum CapabilityHealth {
         let parts = reason.split(separator: ":", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
         guard parts.count == 2, parts[1] == "starting", !parts[0].isEmpty, !parts[0].contains(" ") else { return reason }
         return "\(title(parts[0])): \(startingDetail(parts[0]).prefix(1).lowercased() + startingDetail(parts[0]).dropFirst())"
+    }
+}
+
+/// The device's reasons in plain words (audit A6-5, PI-4).
+///
+/// The status contract carries the device's own text, which is written for a
+/// log: "alert output sound unavailable: last playback failed: aplay exited 1:
+/// aplay: main:831: audio open error: Unknown error 524" was the sentence
+/// under the device screen's main readout. Known shapes are said as what they
+/// mean to the person; anything else is passed through unchanged, so no
+/// reason is ever hidden.
+enum DeviceReasonText {
+    /// What the person calls an alert output (config.yaml `alerts.sinks`).
+    static func outputName(_ sink: String) -> String {
+        switch sink.lowercased() {
+        case "sound", "speaker", "audio": "speaker"
+        case "gpio_buzzer", "buzzer": "buzzer"
+        case "console": "console log"
+        case "gpio_led", "led": "light"
+        default: sink.replacingOccurrences(of: "_", with: " ")
+        }
+    }
+
+    /// The ALSA/aplay failures that mean "there is nothing to play through"
+    /// (error 524 is what an HDMI-only Pi answers with no display attached).
+    static func isNoAudioDevice(_ text: String) -> Bool {
+        let t = text.lowercased()
+        return t.contains("audio open error") || t.contains("error 524") || t.contains("no such device")
+            || t.contains("no soundcards") || (t.contains("aplay") && t.contains("exited"))
+    }
+
+    /// "alert output sound unavailable: ..." -> ("sound", "...").
+    static func alertOutput(_ raw: String) -> (sink: String, detail: String)? {
+        let trimmed = raw.trimmingCharacters(in: .whitespaces)
+        let prefix = "alert output "
+        guard trimmed.lowercased().hasPrefix(prefix) else { return nil }
+        let rest = trimmed.dropFirst(prefix.count)
+        guard let range = rest.range(of: " unavailable", options: .caseInsensitive) else { return nil }
+        let sink = String(rest[rest.startIndex..<range.lowerBound]).trimmingCharacters(in: .whitespaces)
+        guard !sink.isEmpty, !sink.contains(" ") else { return nil }
+        let detail = rest[range.upperBound...].trimmingCharacters(in: CharacterSet(charactersIn: ": ").union(.whitespaces))
+        return (sink, detail)
+    }
+
+    /// What is wrong with one alert output, in words (lower case: it follows
+    /// "Degraded — " in the readout).
+    static func outputProblem(sink: String, detail: String) -> String {
+        let name = outputName(sink)
+        if isNoAudioDevice(detail) || (name == "speaker" && detail.lowercased().contains("aplay")) {
+            return "the \(name) can't play: no speaker or audio device is connected"
+        }
+        return "the \(name) isn't working"
+    }
+
+    static func plain(_ raw: String) -> String {
+        if let output = alertOutput(raw) { return outputProblem(sink: output.sink, detail: output.detail) }
+        if isNoAudioDevice(raw) { return "the speaker can't play: no speaker or audio device is connected" }
+        return CapabilityHealth.humanReason(raw)
+    }
+}
+
+/// The device's alert outputs (speaker, buzzer, ...) as one line for the
+/// active-monitoring card (audit A6-9): the Settings note says the device's
+/// own alert is the safety alert, and this line checks that claim against
+/// what the device reports right now. Never green: "ready" is the device's
+/// word, not a physical test of the sound.
+struct AlertOutputPresentation: Equatable {
+    let text: String
+    let tone: StatusTone
+
+    static func make(status: DeviceStatus?, online: Bool) -> AlertOutputPresentation? {
+        guard let status, online, status.stale != true, !status.monitoringEvidenceStale else { return nil }
+        let down = (status.reasons ?? []).compactMap(DeviceReasonText.alertOutput)
+        let audibleImpaired = status.capabilities?.impaired?.first { $0.name == "audible_alert" }
+        let audibleReady = status.capabilities?.available?.contains("audible_alert") == true
+        let downNames = down.map { DeviceReasonText.outputName($0.sink) }
+        if let audibleImpaired {
+            let why = audibleImpaired.reason.flatMap { $0.isEmpty ? nil : DeviceReasonText.plain($0) }
+                ?? down.first.map { DeviceReasonText.outputProblem(sink: $0.sink, detail: $0.detail) }
+                ?? "no alert output is working"
+            return .init(text: "Alert sound: not working — \(why)", tone: .critical)
+        }
+        if let first = down.first {
+            let problem = DeviceReasonText.outputProblem(sink: first.sink, detail: first.detail)
+            let others = downNames.count > 1 ? " (also: \(downNames.dropFirst().joined(separator: ", ")))" : ""
+            if audibleReady {
+                return .init(text: "Alert sound: another output reports ready; \(problem)\(others).", tone: .caution)
+            }
+            return .init(text: "Alert sound: \(problem)\(others).", tone: .caution)
+        }
+        if audibleReady { return .init(text: "Alert sound: the device reports it ready", tone: .neutral) }
+        return nil
+    }
+}
+
+/// Whether a mode the person asked for is still waiting on the device, for a
+/// follow-up that has only `desired_preset` to go on (Ask Jupiter's activation).
+///
+/// `desired_preset` != nil used to be enough to keep waiting, so a leftover
+/// request for ANOTHER mode (audit BE-2: a 154-character Driver Safety name the
+/// device could never accept) kept every later activation "waiting" until it
+/// timed out. Only a stored request for the wanted mode, which the device does
+/// not report running yet, is waited for.
+enum PendingModeCheck {
+    static func stillPending(wanted: String, desiredPreset: String?, activePreset: String?) -> Bool {
+        let base = PresetName.parse(wanted).base
+        guard !base.isEmpty, let desiredPreset, PresetName.parse(desiredPreset).base == base else { return false }
+        return PresetName.parse(activePreset).base != base
     }
 }
 

@@ -244,7 +244,9 @@ enum PerceptionPresentation {
         case "ok":
             return ("Working", .ok)
         case "idle":
-            return ("Idle — not needed by what's running now", .neutral)
+            // Loaded and healthy, but nothing running now asks for it: said as
+            // ready, never as working (it may not have run since boot).
+            return (CapabilityCheck.readyNotInUse, .neutral)
         case "paused":
             return (CapabilityHealth.pausedDetail, .neutral)
         case "stale":
@@ -285,8 +287,32 @@ struct CapabilityCheck: Equatable, Identifiable {
     let title: String
     let required: Bool
     let verdict: Verdict
+    /// The device has it (so it never blocks selection) but reports it idle:
+    /// nothing running now uses it. Only meaningful with `.available`.
+    var notInUse: Bool = false
 
     var id: String { name }
+
+    static let readyNotInUse = "Ready, not in use now"
+
+    /// The verdict in words with its tone, for the views. `.available` reads
+    /// "Working" only when the device reports the component in use; an idle
+    /// one reads "Ready, not in use now", neutral.
+    struct Line: Equatable {
+        let text: String
+        let tone: StatusTone
+    }
+
+    var line: Line {
+        switch verdict {
+        case .available:
+            return notInUse ? .init(text: Self.readyNotInUse, tone: .neutral) : .init(text: "Working", tone: .ok)
+        case .unavailable(let why): return .init(text: "Not working — \(why)", tone: .critical)
+        case .unknown(let why): return .init(text: "Unknown — \(why)", tone: .neutral)
+        case .starting(let what): return .init(text: what, tone: .caution)
+        case .paused(let what): return .init(text: what, tone: .neutral)
+        }
+    }
 }
 
 enum CapabilityChecks {
@@ -329,8 +355,11 @@ enum CapabilityChecks {
             if let componentName = PerceptionPresentation.componentForCapability[name],
                let component = report?.components[componentName] {
                 switch component.state {
-                case "ok", "idle":
+                case "ok":
                     return .init(name: name, title: title, required: required, verdict: .available)
+                case "idle":
+                    // Non-blocking, but not live health: see CapabilityCheck.line.
+                    return .init(name: name, title: title, required: required, verdict: .available, notInUse: true)
                 case "paused":
                     return .init(name: name, title: title, required: required,
                                  verdict: .paused(CapabilityHealth.pausedDetail))
@@ -495,8 +524,10 @@ struct NodePresentation: Equatable {
     let title: String
     let stateText: String
     let tone: StatusTone
-    /// "Experimental", or the validation chip. Never says "validated" for an
-    /// experimental node or for a tier short of device verification.
+    /// "Experimental", or the node's rung on the one evidence ladder
+    /// (EvidenceRung.label). Never says "validated" for an experimental node,
+    /// and never reaches the top (production) rung: a node's bare tier string
+    /// cannot carry the backend's production flag.
     let badge: String
 
     static func title(_ id: String) -> String {
@@ -543,14 +574,12 @@ struct NodePresentation: Equatable {
 
     static func badge(_ node: MonitoringNode) -> String {
         if node.experimental { return "Experimental" }
-        switch CapabilityTier(raw: node.validation) {
-        case .deviceVerified, .productionPermitted: return "Verified on device"
-        case .videoEvidence: return "Not yet validated · video tests"
-        case .imageLevelBenchmark: return "Not yet validated · image benchmark"
-        case .syntheticTests: return "Not yet validated · simulated tests"
-        case .existsInCode: return "Not yet validated"
-        case .unknown: return "Validation unknown"
-        }
+        return rung(node).label
+    }
+
+    /// The node's rung; `.unknown` for an experimental node, so it is never green.
+    static func rung(_ node: MonitoringNode) -> EvidenceRung {
+        node.experimental ? .unknown : EvidenceRung(anyRaw: node.validation)
     }
 }
 

@@ -421,6 +421,29 @@ extension PresetSetting: Decodable {
 
 // MARK: - Per device (GET /v1/devices/{id}/presets)
 
+/// One capability a preset needs, as the backend checked it against what the
+/// device reports (GET /v1/devices/{id}/presets `capabilities`).
+struct PresetCapabilityState: Equatable, Sendable {
+    let name: String
+    var required: Bool
+    /// available | impaired | unsupported | paused | unknown (or a newer word).
+    var state: String
+    var reason: String?
+    /// Where the backend learnt it ("perception", "capabilities"), when said.
+    var source: String?
+}
+
+extension PresetCapabilityState: Decodable {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: AnyKey.self)
+        guard let name = c.string("name"), !name.isEmpty else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "capability without name"))
+        }
+        self.init(name: name, required: c.bool("required") ?? true, state: c.string("state") ?? "unknown",
+                  reason: c.string("reason"), source: c.string("source"))
+    }
+}
+
 struct DevicePresetState: Equatable, Identifiable, Sendable {
     let id: String
     var available: Bool
@@ -430,9 +453,20 @@ struct DevicePresetState: Equatable, Identifiable, Sendable {
     var active: Bool
     var validationStatus: ValidationStatus?
     var settings: [String: JSONValue]
+    /// true: every required capability is reported available. false: one is
+    /// impaired or missing (or the preset is refused). nil: not known (not
+    /// reported, stale, or a backend that predates the field). "Available" is
+    /// only "would not be refused"; this is whether it would actually work.
+    var ready: Bool? = nil
+    /// The per-capability rows behind `ready`, required first.
+    var capabilities: [PresetCapabilityState] = []
+    /// The device's OWN validation claim for this preset's node, as it reported
+    /// it (a status word, or an object with one). nil when it reports none.
+    var deviceValidation: JSONValue? = nil
 
     init(id: String, available: Bool = true, code: String? = nil, reason: String? = nil,
-         active: Bool = false, validationStatus: ValidationStatus? = nil, settings: [String: JSONValue] = [:]) {
+         active: Bool = false, validationStatus: ValidationStatus? = nil, settings: [String: JSONValue] = [:],
+         ready: Bool? = nil, capabilities: [PresetCapabilityState] = [], deviceValidation: JSONValue? = nil) {
         self.id = id
         self.available = available
         self.code = code
@@ -440,6 +474,25 @@ struct DevicePresetState: Equatable, Identifiable, Sendable {
         self.active = active
         self.validationStatus = validationStatus
         self.settings = settings
+        self.ready = ready
+        self.capabilities = capabilities
+        self.deviceValidation = deviceValidation
+    }
+
+    /// The device's validation claim as a status word, whatever its shape.
+    var deviceValidationStatus: String? {
+        switch deviceValidation {
+        case .string(let text)?: return text.isEmpty ? nil : text
+        case .object(let fields)?:
+            return (fields["status"] ?? fields["level"] ?? fields["tier"])?.stringValue
+        default: return nil
+        }
+    }
+
+    /// Required capabilities that are reported impaired or unsupported: what
+    /// to name when `ready` is false ("not ready: face impaired").
+    var blockingCapabilities: [PresetCapabilityState] {
+        capabilities.filter { $0.required && ($0.state == "impaired" || $0.state == "unsupported") }
     }
 }
 
@@ -449,6 +502,12 @@ struct DevicePresets: Equatable, Sendable {
     var activePreset: String?
     var stale: Bool
     var presets: [DevicePresetState]
+    /// The variant of the running preset, when the backend says (nil for the
+    /// bare preset, AI Custom, or an older backend).
+    var activeVariant: String? = nil
+    /// The last named-mode request and its outcome (cloud/app.py
+    /// _preset_command). nil from a backend that predates it.
+    var presetCommand: PresetCommand? = nil
 
     func state(for id: String) -> DevicePresetState? {
         presets.first { $0.id == id }
@@ -463,6 +522,7 @@ extension DevicePresetState: Decodable {
         }
         var settings: [String: JSONValue] = [:]
         if case .object(let values)? = c.value("settings") { settings = values }
+        let validation = c.value("device_validation")
         self.init(
             id: id,
             // Missing means "not said": treated as available, and the POST is
@@ -471,7 +531,10 @@ extension DevicePresetState: Decodable {
             code: c.string("code"), reason: c.string("reason"),
             active: c.bool("active") ?? false,
             validationStatus: c.string("validation_status").map { ValidationStatus(raw: $0) },
-            settings: settings)
+            settings: settings,
+            ready: c.bool("ready"),
+            capabilities: c.list("capabilities", PresetCapabilityState.self),
+            deviceValidation: validation == .null ? nil : validation)
     }
 }
 
@@ -483,6 +546,144 @@ extension DevicePresets: Decodable {
         activePreset = c.string("active_preset")
         stale = c.bool("stale") ?? false
         presets = c.list("presets", DevicePresetState.self)
+        activeVariant = c.string("active_variant")
+        presetCommand = (try? c.decodeIfPresent(PresetCommand.self, forKey: AnyKey("preset_command"))) ?? nil
+    }
+}
+
+// MARK: - A named-mode request's lifecycle (preset_command)
+
+/// The backend's record of the last named-mode request (cloud/app.py
+/// `_preset_command`; carried by GET /v1/devices, GET /v1/devices/{id}/presets,
+/// POST /v1/devices/{id}/preset and DELETE /v1/devices/{id}/preset/pending).
+///
+/// This, not `desired_preset`, is what says whether a switch is still on its
+/// way: a desired_preset left behind by a request that timed out used to put
+/// the row back into "Switching…" on every reload.
+struct PresetCommand: Equatable, Sendable {
+    enum Outcome: String, Equatable, Sendable {
+        /// Stored, not applied yet, still delivered.
+        case pending
+        case confirmed
+        case refused
+        /// Not acknowledged in time: withdrawn, never sent again.
+        case timedOut = "timed_out"
+        /// A mode chosen on the device, AI Custom, or the app withdrawing it.
+        case superseded
+        /// A word this build does not know: treated as over, never as pending.
+        case unknown
+    }
+
+    let id: String
+    /// The full name the device was asked to run (`mode[:variant][@settings]`).
+    let target: String
+    var outcome: Outcome
+    /// Still being delivered to the device (only while pending).
+    var delivering: Bool
+    /// Server clock. Prefer `requestedAt(relativeTo:)`, which uses `age_s`.
+    var requestedAt: Date?
+    /// How long ago the server stored it, by the server's own clock.
+    var ageS: Double?
+    var timeoutS: Double?
+    /// Server clock: when an unacknowledged request times out (later than
+    /// requested_at + timeout_s once the device reported it is applying it).
+    var deadlineAt: Date?
+    /// Server clock: when the device reported it is applying this mode.
+    var ackedAt: Date?
+    var resolvedAt: Date?
+    var code: String?
+    var reason: String?
+
+    init(id: String, target: String, outcome: Outcome, delivering: Bool? = nil, requestedAt: Date? = nil,
+         ageS: Double? = nil, timeoutS: Double? = nil, deadlineAt: Date? = nil, ackedAt: Date? = nil,
+         resolvedAt: Date? = nil, code: String? = nil, reason: String? = nil) {
+        self.id = id
+        self.target = target
+        self.outcome = outcome
+        self.delivering = delivering ?? (outcome == .pending)
+        self.requestedAt = requestedAt
+        self.ageS = ageS
+        self.timeoutS = timeoutS
+        self.deadlineAt = deadlineAt
+        self.ackedAt = ackedAt
+        self.resolvedAt = resolvedAt
+        self.code = code
+        self.reason = reason
+    }
+
+    var isPending: Bool { outcome == .pending }
+
+    /// The preset the request is for ("driver_safety" for
+    /// "driver_safety:strict@drowsy_seconds=2").
+    var base: String { PresetName.parse(target).base }
+
+    /// When the request was made, on THIS phone's clock: `now - age_s` when
+    /// the server said its age (immune to a clock difference between the
+    /// phone and the server), else the server's requested_at.
+    func requestedAt(relativeTo now: Date) -> Date? {
+        if let ageS, ageS >= 0 { return now.addingTimeInterval(-ageS) }
+        return requestedAt
+    }
+
+    /// How long the app should wait from `requestedAt` before it stops saying
+    /// "Switching": the server's own window (extended once the device said it
+    /// is applying it). nil when the server did not say.
+    var waitWindow: TimeInterval? {
+        if let deadlineAt, let requestedAt, deadlineAt > requestedAt {
+            return deadlineAt.timeIntervalSince(requestedAt)
+        }
+        if let timeoutS, timeoutS > 0 { return timeoutS }
+        return nil
+    }
+}
+
+extension PresetCommand: Decodable {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: AnyKey.self)
+        guard let id = c.string("id"), !id.isEmpty, let target = c.string("target") else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "preset_command without id"))
+        }
+        func date(_ key: String) -> Date? { c.double(key).map(Date.init(timeIntervalSince1970:)) }
+        let outcome = c.string("outcome").map { Outcome(rawValue: $0) ?? .unknown } ?? .unknown
+        self.init(id: id, target: target, outcome: outcome,
+                  delivering: c.bool("delivering"), requestedAt: date("requested_at"),
+                  ageS: c.double("age_s"), timeoutS: c.double("timeout_s"), deadlineAt: date("deadline_at"),
+                  ackedAt: date("acked_at"), resolvedAt: date("resolved_at"),
+                  code: c.string("code"), reason: c.string("reason"))
+    }
+}
+
+/// POST /v1/devices/{id}/preset's answer, as far as a mode switch needs it.
+struct PresetRequestReply: Decodable, Equatable, Sendable {
+    var desiredPreset: String?
+    var presetCommand: PresetCommand?
+
+    init(desiredPreset: String? = nil, presetCommand: PresetCommand? = nil) {
+        self.desiredPreset = desiredPreset
+        self.presetCommand = presetCommand
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: AnyKey.self)
+        desiredPreset = c.string("desired_preset")
+        presetCommand = (try? c.decodeIfPresent(PresetCommand.self, forKey: AnyKey("preset_command"))) ?? nil
+    }
+}
+
+/// DELETE /v1/devices/{id}/preset/pending's answer.
+struct PresetWithdrawReply: Decodable, Equatable, Sendable {
+    var withdrawn: Bool
+    var presetCommand: PresetCommand?
+
+    init(withdrawn: Bool = false, presetCommand: PresetCommand? = nil) {
+        self.withdrawn = withdrawn
+        self.presetCommand = presetCommand
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: AnyKey.self)
+        withdrawn = c.bool("withdrawn") ?? false
+        presetCommand = (try? c.decodeIfPresent(PresetCommand.self, forKey: AnyKey("preset_command"))) ?? nil
     }
 }
 
@@ -586,6 +787,8 @@ enum PresetActivationError {
         case "incompatible_policy": return with("This can't run together with what's already active")
         case "invalid_setting": return with("A setting was refused")
         case "unknown_preset": return with("This server doesn't know that preset")
+        case "preset_too_long": return with("Too many changed settings to send to the device")
+        case "firmware_unsupported": return with("This device's software can't apply that yet")
         default: return detail.isEmpty ? "The server refused the change." : detail
         }
     }
@@ -652,14 +855,33 @@ enum PresetSettingsForm {
     }
 
     /// The `settings` object sent with the activation: only keys this build
-    /// can edit, never a type it could not render.
-    static func payload(_ settings: [PresetSetting], values: [String: JSONValue]) -> [String: JSONValue] {
+    /// can edit, never a type it could not render, and only the values that
+    /// mean something.
+    ///
+    /// A value is sent when it differs from the catalog's default (so a setting
+    /// the device already runs customised is kept: `settings` replaces the
+    /// whole set on the backend) or when the person changed it in this form
+    /// (`initial`, so moving a setting back to its default is sent too). An
+    /// untouched form on defaults sends nothing at all. Sending every value,
+    /// defaults included, is what made Driver Safety's name 154 characters
+    /// long and silently dropped by the device (audit A1-1).
+    static func payload(_ settings: [PresetSetting], values: [String: JSONValue],
+                        initial: [String: JSONValue]? = nil) -> [String: JSONValue] {
         var out: [String: JSONValue] = [:]
         for setting in settings {
             if case .unsupported = setting.kind { continue }
-            if let value = values[setting.key] { out[setting.key] = value }
+            guard let value = values[setting.key] else { continue }
+            let isDefault = setting.defaultValue.map { same(value, $0) } ?? false
+            let changed = initial.map { start in start[setting.key].map { !same(value, $0) } ?? true } ?? false
+            if !isDefault || changed { out[setting.key] = value }
         }
         return out
+    }
+
+    /// Two setting values are the same value (numbers within float noise).
+    static func same(_ a: JSONValue, _ b: JSONValue) -> Bool {
+        if case .number(let x) = a, case .number(let y) = b { return abs(x - y) < 1e-9 }
+        return a == b
     }
 
     /// Whether the device's reported settings match what was sent.

@@ -112,12 +112,80 @@ if let none = decode("{\(base),\"det\":null}"), let empty = decode("{\(base),\"d
     check(empty.detections == [], "det []: looked, nothing there")
     check(absent.detections == nil, "det absent: not said, never 'nothing there'")
     check(LiveAnalysisState.make(none, overlayCapable: true, live: true).headline == "Detection unavailable",
-          "null says detection unavailable")
+          "null says detection unavailable (no module named: driver logic, as older firmware)")
+    if let driverNone = decode("{\(base),\"module\":\"driver_attention\",\"det\":null}") {
+        check(LiveAnalysisState.make(driverNone, overlayCapable: true, live: true).headline == "Detection unavailable",
+              "driver_attention: null says detection unavailable")
+    } else { check(false, "driver null decodes") }
     check(LiveAnalysisState.make(empty, overlayCapable: true, live: true).kind != .detectionUnavailable,
           "an empty scene is not 'unavailable'")
 } else {
     check(false, "null/empty/absent decode")
 }
+
+print("== mode-aware: an idle detector or face model is not a fault outside driver mode")
+// The live Pi in Elderly Monitoring (A1-4/PI-2/A6-2): pose only, the detector
+// idle by design, nothing reported unavailable.
+let fallLive = #"{"schema":"sd-overlay/1","analysed":true,"det":null,"face":null,"mode":"elderly_monitoring","module":"fall_detection","perf":{"fps":29.9,"pose_ms":26.9},"unavailable":[]}"#
+if let fall = decode(fallLive) {
+    let s = LiveAnalysisState.make(fall, overlayCapable: true, live: true)
+    check(s.kind != .detectionUnavailable && s.headline != "Detection unavailable", "fall_detection det null: \(s.headline)")
+    check(s.kind == .watching && s.headline == "Watching for falls", "fall_detection says what it watches")
+    check(s.kind != .insufficientEvidence, "face null is not insufficient evidence in fall mode")
+    let panel = DriverPanelModel.make(fall, overlayCapable: true, live: true)
+    check(panel.unavailable == nil, "nothing reported not working")
+    check(!panel.spoken.contains("driver") && !panel.spoken.contains("object detector"), "no driver/detector words: \(panel.spoken)")
+} else { check(false, "the live fall overlay decodes") }
+if let occ = decode(#"{"schema":"sd-overlay/1","analysed":true,"det":[],"face":null,"module":"occupancy","unavailable":[]}"#) {
+    let s = LiveAnalysisState.make(occ, overlayCapable: true, live: true)
+    check(s.kind != .insufficientEvidence, "occupancy face null is not insufficient evidence: \(s.headline)")
+    check(s.kind == .watching && s.headline == "Watching (objects)", "occupancy watches objects")
+}
+if let occNull = decode(#"{"schema":"sd-overlay/1","analysed":true,"det":null,"face":null,"module":"shared_perception","unavailable":[]}"#) {
+    check(LiveAnalysisState.make(occNull, overlayCapable: true, live: true).headline == "Watching (objects)",
+          "an object mode between detector runs is not 'unavailable'")
+}
+if let broken = decode(#"{"schema":"sd-overlay/1","analysed":true,"det":null,"face":null,"module":"occupancy","unavailable":["object_detector"]}"#) {
+    let s = LiveAnalysisState.make(broken, overlayCapable: true, live: true)
+    check(s.kind == .detectionUnavailable && s.headline == "Detection unavailable", "object_detector unavailable: \(s.headline)")
+    check(s.detail == "Not working on this frame: Object detection.", "says which: \(s.detail ?? "nil")")
+}
+if let fallBroken = decode(#"{"schema":"sd-overlay/1","analysed":true,"det":null,"face":null,"module":"fall_detection","unavailable":["object_detector"]}"#) {
+    check(LiveAnalysisState.make(fallBroken, overlayCapable: true, live: true).kind == .detectionUnavailable,
+          "object_detector reported unavailable is said in fall mode too")
+}
+if let poseBroken = decode(#"{"schema":"sd-overlay/1","analysed":true,"det":null,"face":null,"module":"fall_detection","unavailable":["pose"]}"#) {
+    let s = LiveAnalysisState.make(poseBroken, overlayCapable: true, live: true)
+    check(s.kind == .detectionUnavailable && s.detail == "Not working on this frame: Pose tracking.", "pose failing in fall mode: \(s.detail ?? "nil")")
+}
+if let handsOnly = decode(#"{"schema":"sd-overlay/1","analysed":true,"det":null,"face":null,"module":"fall_detection","unavailable":["hand_landmarks"]}"#) {
+    check(LiveAnalysisState.make(handsOnly, overlayCapable: true, live: true).headline == "Watching for falls",
+          "a component fall mode doesn't use is not a reason to say 'unavailable'")
+}
+if let perceptionDown = decode(#"{"schema":"sd-overlay/1","analysed":true,"det":null,"module":"baby_monitoring","unavailable":["perception"]}"#) {
+    check(LiveAnalysisState.make(perceptionDown, overlayCapable: true, live: true).kind == .detectionUnavailable,
+          "perception down is unavailable in any mode")
+}
+if let baby = decode(#"{"schema":"sd-overlay/1","analysed":true,"det":null,"face":null,"module":"baby_monitoring","unavailable":[]}"#) {
+    check(LiveAnalysisState.make(baby, overlayCapable: true, live: true).headline == "Watching the baby", "baby mode")
+}
+if let fallAlert = decode(#"{"schema":"sd-overlay/1","analysed":true,"det":null,"module":"fall_detection","alert_active":true,"unavailable":[]}"#) {
+    check(LiveAnalysisState.make(fallAlert, overlayCapable: true, live: true).kind == .alert, "an alert still leads in fall mode")
+}
+if let variant = decode(#"{"schema":"sd-overlay/1","analysed":true,"det":null,"face":{"visible":true},"module":"driver_attention_max"}"#) {
+    check(LiveAnalysisState.make(variant, overlayCapable: true, live: true).kind == .detectionUnavailable,
+          "driver variants keep the driver logic")
+}
+if let driverNoFace = decode(#"{"schema":"sd-overlay/1","analysed":true,"det":[],"face":null,"module":"driver_attention","behaviours":[]}"#) {
+    check(LiveAnalysisState.make(driverNoFace, overlayCapable: true, live: true).kind == .insufficientEvidence,
+          "driver_attention face null: still insufficient evidence")
+}
+check(LiveAnalysisState.Focus.of(module: nil) == .driver && LiveAnalysisState.Focus.of(module: "") == .driver,
+      "no module: driver (older firmware)")
+check(LiveAnalysisState.Focus.of(module: "fall_detection") == .falls && LiveAnalysisState.Focus.of(module: "occupancy") == .objects,
+      "module mapping")
+let fallSummary = LiveOverlaySummary.make(decode(fallLive), overlayCapable: true, live: true, streamSeenSimulated: false)
+check(fallSummary.panel.state.headline == "Watching for falls" && !fallSummary.alertActive, "the AI view chip in fall mode")
 
 print("== not analysed, no overlay, not live, unsupported")
 if let notAnalysed = decode(#"{"schema":"sd-overlay/1","analysed":false,"w":0,"h":0,"det":null,"face":null,"unavailable":["perception"]}"#) {

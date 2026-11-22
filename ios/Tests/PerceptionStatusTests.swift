@@ -50,7 +50,8 @@ print("\ncomponent rows are device truth, worst first:")
 let rows = PerceptionPresentation.componentRows(st?.perception, live: true)
 check(rows.first?.name == "hand_landmarks" && rows.first?.tone == .critical, "the failed component leads")
 check(rows.first?.detail == "Not working — model crashed", "with the device's reason")
-check(rows.first(where: { $0.name == "pose" })?.detail.hasPrefix("Idle") == true, "idle is said as idle")
+check(rows.first(where: { $0.name == "pose" })?.detail == "Ready, not in use now", "idle is said as ready, not in use")
+check(rows.first(where: { $0.name == "pose" })?.tone == .neutral, "idle is neutral, not green")
 check(rows.first(where: { $0.name == "object_detector" })?.title == "Object detection", "readable titles")
 check(PerceptionPresentation.componentRows(st?.perception, live: false).isEmpty, "nothing shown when not live")
 let stale = PerceptionComponent(state: "stale", lastRunAgeS: 12.4)
@@ -73,6 +74,21 @@ else { check(false, "hands should be unavailable") }
 if case .unknown? = verdict("audible_alert") { check(true, "an unreported capability is unknown") }
 else { check(false, "audible_alert should be unknown") }
 check(verdict("pose") == .available, "idle still means the device has it")
+let poseCheck = checks.first { $0.name == "pose" }
+check(poseCheck?.notInUse == true, "idle is marked not in use")
+check(poseCheck?.line == .init(text: "Ready, not in use now", tone: .neutral), "idle reads 'ready, not in use', neutral")
+check(poseCheck?.line.text != "Working", "idle is never 'Working'")
+check(checks.first { $0.name == "face" }?.line == .init(text: "Working", tone: .ok), "a component in use reads Working")
+check(checks.first { $0.name == "face" }?.notInUse == false, "in use is not 'not in use'")
+check(CapabilityChecks.blockingSummary([CapabilityCheck(name: "pose", title: "Pose", required: true,
+                                                        verdict: .available, notInUse: true)]) == nil,
+      "idle never blocks selection")
+if let hands = checks.first(where: { $0.name == "hands" }) {
+    check(hands.line.tone == .critical && hands.line.text.hasPrefix("Not working"), "a failed check reads not working")
+}
+if let unknownLine = checks.first(where: { $0.name == "audible_alert" })?.line {
+    check(unknownLine.tone == .neutral && unknownLine.text.hasPrefix("Unknown"), "unknown reads unknown, neutral")
+}
 check(checks.filter { $0.name == "face" }.count == 1, "a capability listed twice appears once")
 check(checks.first { $0.name == "pose" }?.required == false, "optional stays optional")
 let offline = CapabilityChecks.make(required: ["face"], optional: [], status: st, online: false)
@@ -136,7 +152,8 @@ print("\nnodes never overclaim:")
 let report = st!.perception!
 let driver = NodePresentation.make(report.node("driver_safety")!)
 check(driver.title == "Driver Safety" && driver.tone == .caution, "degraded node")
-check(driver.badge == "Not yet validated · simulated tests", "simulated tests say so")
+check(driver.badge == "Simulated tests", "simulated tests say so, on the one ladder")
+check(!NodePresentation.rung(report.node("driver_safety")!).mayShowGreen, "simulated tests are never green")
 check(NodePresentation.make(report.node("people_counter")!).badge == "Experimental", "experimental beats any tier")
 check(NodePresentation.make(report.node("future")!).badge == "Validation unknown", "unknown tier is unknown")
 check(NodePresentation.make(report.node("future")!).stateText == "State unknown", "unknown state is unknown")
@@ -147,6 +164,18 @@ for tier in CapabilityTier.allCases {
     if badge.lowercased().contains("validated for production") { check(false, "\(tier) overclaims") }
 }
 check(true, "no node badge says validated for production")
+check(NodePresentation.badge(MonitoringNode(id: "n", validation: "validated_on_device")) == "Verified on device",
+      "a preset-vocabulary status on a node maps onto the same ladder")
+check(NodePresentation.badge(MonitoringNode(id: "n", validation: "benchmarked_offline")) == "Image benchmark",
+      "benchmarked offline is the image-benchmark rung")
+check(!NodePresentation.rung(experimentalVerified).mayShowGreen, "an experimental node is never green")
+for raw in ["exists_in_code", "synthetic_tests", "image_level_benchmark", "video_evidence",
+            "unevaluated", "benchmarked_offline", "evaluated_in_domain", "nonsense", ""] {
+    if NodePresentation.rung(MonitoringNode(id: "n", validation: raw)).mayShowGreen {
+        check(false, "\(raw) may not be green")
+    }
+}
+check(true, "no node below device verification is green")
 let failedNode = MonitoringNode(id: "people_counter", state: "failed", missingCapabilities: ["objects"])
 check(NodePresentation.make(failedNode).stateText == "Not running — missing Objects", "failed names what is missing")
 

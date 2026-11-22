@@ -267,6 +267,10 @@ check(!presetsRunning("driver_safety").reports("driver_safety:strict"), "and not
 check(presetsRunning("driver_safety:strict@sustain=3").reports("driver_safety:strict"), "settings do not change the mode")
 check(presetsRunning("driver_safety:strict").reports("driver_safety"), "a bare request: the base is enough")
 check(!presetsRunning("occupancy").reports("driver_safety"), "another preset is not it")
+check(presetsRunning("driver_safety@drowsy_seconds=2").activeBase == "driver_safety",
+      "the running base drops an @settings suffix with no variant")
+check(presetsRunning("driver_safety:strict@sustain=3").activeBase == "driver_safety",
+      "and with a variant")
 check(!presetsRunning(nil).reports("driver_safety"), "the device said nothing: not confirmed")
 check(!presetsRunning("driver_safety").reports(""), "an empty request is never confirmed")
 

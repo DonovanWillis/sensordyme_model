@@ -785,7 +785,12 @@ struct AIConfigureView: View {
             let rejected = fresh.status?.rules?.rejected
             last = ActivationFollowUp.evaluate(
                 rulesExpected: rulesExpected, modeTitle: modeTitle,
-                modePending: !proposal.isCustom && fresh.desiredPreset != nil,
+                // Only a stored request for THIS mode that the device does not
+                // run yet: a leftover request for another mode (audit BE-2)
+                // must not hold this activation at "waiting".
+                modePending: !proposal.isCustom
+                    && PendingModeCheck.stillPending(wanted: proposal.preset, desiredPreset: fresh.desiredPreset,
+                                                     activePreset: fresh.activePreset),
                 deviceLive: fresh.isLive(),
                 rejectedReasons: rejected.map { $0.reasons ?? [] },
                 runningRuleIDs: fresh.status?.rules?.active, rules: rules)

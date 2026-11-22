@@ -155,8 +155,9 @@ struct LocalPresets: Decodable, Equatable {
     var active: String?
     var presets: [Entry]
 
-    /// The base of the running preset ("driver_safety" for "driver_safety:strict").
-    var activeBase: String? { active.map { String($0.split(separator: ":", maxSplits: 1).first ?? "") } }
+    /// The base of the running preset ("driver_safety" for "driver_safety:strict"
+    /// and for "driver_safety@drowsy_seconds=2": a cloud switch with settings).
+    var activeBase: String? { active.map { Self.parts($0).base } }
 
     /// The device reports `requested` running: the same base, and -- when a
     /// variant was asked for -- that variant. A switch between two variants
@@ -363,11 +364,20 @@ actor LocalDeviceClient {
     }
 
     /// Switch mode; a 409 is the device's role floor and its reason is shown.
-    func setPreset(_ name: String, attempts: Int = 12, interval: TimeInterval = 1) async throws -> LocalCommandOutcome {
+    ///
+    /// `budget` bounds the confirmation wait in time as well as in polls: each
+    /// read can take up to its 6 s request timeout, so 12 polls alone could
+    /// run ~84 s, far past the row's own window (ModeActivation.localWindow).
+    func setPreset(_ name: String, attempts: Int = 12, interval: TimeInterval = 1,
+                   budget: TimeInterval? = nil) async throws -> LocalCommandOutcome {
         let body = (try? JSONSerialization.data(withJSONObject: ["preset": name])) ?? Data()
         _ = try await signedPost("/api/preset", body: body)
+        let started = now()
         for attempt in 0..<max(1, attempts) {
-            if attempt > 0 { await pause(interval) }
+            if attempt > 0 {
+                if let budget, now().timeIntervalSince(started) >= budget { break }
+                await pause(interval)
+            }
             if let presets = try? await presets(), presets.reports(name) {
                 return .confirmed("Switched — the camera confirmed the new mode.")
             }

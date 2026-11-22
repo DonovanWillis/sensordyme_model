@@ -281,8 +281,11 @@ final class LocalAccessCenter: ObservableObject {
         await command(hardwareID) { try await $0.setProtection(stop: stop) }
     }
 
-    func setPreset(_ hardwareID: String, name: String) async -> Result<LocalCommandOutcome, LocalAccessError> {
-        await command(hardwareID) { try await $0.setPreset(name) }
+    /// `budget`: how long to wait for the camera to report the new mode
+    /// (LocalDeviceClient.setPreset). nil keeps the poll count alone.
+    func setPreset(_ hardwareID: String, name: String,
+                   budget: TimeInterval? = nil) async -> Result<LocalCommandOutcome, LocalAccessError> {
+        await command(hardwareID) { try await $0.setPreset(name, budget: budget) }
     }
 
     func presets(_ hardwareID: String) async -> LocalPresets? {

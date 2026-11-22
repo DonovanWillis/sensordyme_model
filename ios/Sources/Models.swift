@@ -330,7 +330,9 @@ struct EventsResponse: Codable { let events: [EventItem] }
 // the catalog failed to load), and the screens label it as the built-in list
 // when they show it. It also supplies icons and the demo catalog's titles.
 // tests/test_app_preset_parity.py parses `static let catalog:` below, so it
-// must keep mirroring presets.yaml on the device.
+// must keep mirroring presets.yaml on the device; tests/test_catalog_single_source.py
+// also pins every variant title to presets.yaml. It is a mirror, never a source:
+// no alert types, settings or validation live here.
 
 struct PresetVariant: Identifiable, Hashable {
     let name: String

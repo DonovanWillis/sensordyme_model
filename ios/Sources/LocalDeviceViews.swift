@@ -468,25 +468,36 @@ struct LocalDeviceView: View {
     }
 
     /// Switch mode over the signed local path (`X-SD-Local`), from this screen's
-    /// list or from presentation. Selected only once the camera reports it
+    /// list or from presentation, through the same activation as every other
+    /// surface (ModeActivation). Selected only once the camera reports it
     /// (`LocalPresets.reports`), then the list is read again from the camera.
     private func choose(_ name: String) {
         guard switching == nil else { return }
         switching = name
         note = nil
         modeFailure = nil
+        let parsed = Preset.split(name)
+        let title = Preset.title(for: name)
+        AccessibilityNotification.Announcement("Switching to \(title)").post()
         Task {
             defer { switching = nil }
-            switch await local.setPreset(hardwareID, name: name) {
-            case .success(let outcome):
-                note = (outcome.text, outcome.isConfirmed)
-                if !outcome.isConfirmed { modeFailure = outcome.text }
-                presets = await local.presets(hardwareID)
-            case .failure(let error):
-                // A 409 is the camera's role floor: its own reason, verbatim.
-                note = (error.message, false)
-                modeFailure = error.message
+            let result = await ModeActivation.activate(.init(base: parsed.base, variant: parsed.variant),
+                                                       via: LocalOnlyModeActivation(hardwareID: hardwareID))
+            switch result {
+            case .confirmed(_, let message):
+                note = (message, true)
+                AccessibilityNotification.Announcement("\(title) is running").post()
+            case .failed(let failure):
+                // A refusal is the camera's role floor: its own reason, verbatim.
+                let text = failure.reason ?? "Didn't switch — try again"
+                note = (text, false)
+                modeFailure = text
+                AccessibilityNotification.Announcement("\(title) didn't switch. \(text)").post()
+            case .awaitingDevice, .sessionExpired:
+                // No cloud path on this screen (LocalOnlyModeActivation).
+                break
             }
+            presets = await local.presets(hardwareID)
             now = Date()
         }
     }
@@ -611,4 +622,36 @@ struct LocalOnlyHomeView: View {
         }
         .onDisappear { watcher.stop() }
     }
+}
+
+/// The activation transport for a camera opened directly, with no account
+/// server in the picture: the camera is the only one to ask. It says itself
+/// when it can't be reached, so `localReady` is always true and the cloud is
+/// never chosen.
+@MainActor
+struct LocalOnlyModeActivation: ModeActivationTransport {
+    let hardwareID: String
+    var localAccess: LocalAccessCenter = .shared
+
+    var localReady: Bool { true }
+
+    func switchLocally(_ name: String) async -> LocalSwitchReply {
+        switch await localAccess.setPreset(hardwareID, name: name, budget: ModeActivation.localConfirmBudget) {
+        case .success(let outcome) where outcome.isConfirmed:
+            return .confirmed(outcome.text)
+        case .success(let outcome):
+            return .notConfirmed(outcome.text)
+        case .failure(.presetRefused(let reason)):
+            return .refused(reason)
+        case .failure(let error):
+            return .failed(error.message)
+        }
+    }
+
+    func requestViaCloud(_ name: String, settings: [String: JSONValue]) async throws -> PresetCommand? {
+        throw ModeActivationCloudError(message: "This camera is opened directly, without an account server.",
+                                       isUnreachable: true)
+    }
+
+    func withdrawCloudPending(commandID: String?) async throws {}
 }

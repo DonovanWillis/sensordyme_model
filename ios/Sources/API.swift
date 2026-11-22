@@ -270,6 +270,29 @@ struct APIClient {
         return (try? decode(ActivationResult.self, from: data)) ?? ActivationResult()
     }
 
+    /// POST /v1/devices/{id}/preset for a named mode, with only the settings
+    /// that mean something, returning the backend's lifecycle record of the
+    /// request (preset_command; nil from an older backend). Refusals carry a
+    /// code: role_forbids_preset, invalid_setting, unknown_preset,
+    /// preset_too_long, firmware_unsupported.
+    func requestPreset(deviceID: Int, preset: String, settings: [String: JSONValue]) async throws -> PresetRequestReply {
+        var body: [String: Any] = ["preset": preset]
+        if !settings.isEmpty { body["settings"] = settings.mapValues(\.foundationObject) }
+        let data = try await request("POST", "v1/devices/\(deviceID)/preset", body: body)
+        // Accepted; an answer this build cannot read only means nothing more is known.
+        return (try? decode(PresetRequestReply.self, from: data)) ?? PresetRequestReply()
+    }
+
+    /// DELETE /v1/devices/{id}/preset/pending: withdraw the named mode the
+    /// cloud is still delivering, after this phone switched the camera over
+    /// the local link. With `commandID`, only that request; a newer one (from
+    /// another phone) answers 409 preset_command_mismatch and stays.
+    func withdrawPendingPreset(deviceID: Int, commandID: String?) async throws -> PresetWithdrawReply {
+        let data = try await request("DELETE", "v1/devices/\(deviceID)/preset/pending",
+                                     query: commandID.map { ["command_id": $0] })
+        return (try? decode(PresetWithdrawReply.self, from: data)) ?? PresetWithdrawReply()
+    }
+
     func deviceRules(deviceID: Int) async throws -> DeviceRules {
         try decode(DeviceRules.self, from: try await request("GET", "v1/devices/\(deviceID)/rules"))
     }
@@ -300,6 +323,75 @@ struct APIClient {
     func deleteAccount(password: String) async throws -> AccountDeletionResult {
         let data = try await request("POST", "v1/account/delete", body: ["password": password, "confirm": true])
         return (try? decode(AccountDeletionResult.self, from: data)) ?? AccountDeletionResult()
+    }
+}
+
+/// ModeActivation's real transport: the camera over the signed local link
+/// when it answers this phone, else the account server.
+@MainActor
+struct LiveModeActivationTransport: ModeActivationTransport {
+    let backend: BackendAPI
+    let deviceID: Int
+    let hardwareID: String?
+    /// False for the demo device (it has no camera on this network).
+    var allowLocal = true
+    let localAccess: LocalAccessCenter
+
+    init(backend: BackendAPI, deviceID: Int, hardwareID: String?, allowLocal: Bool = true,
+         localAccess: LocalAccessCenter = .shared) {
+        self.backend = backend
+        self.deviceID = deviceID
+        self.hardwareID = hardwareID
+        self.allowLocal = allowLocal
+        self.localAccess = localAccess
+    }
+
+    /// For a screen holding AppState: local never for the demo device.
+    init(state: AppState, deviceID: Int, hardwareID: String?) {
+        self.init(backend: state.backend, deviceID: deviceID, hardwareID: hardwareID, allowLocal: !state.isDemo)
+    }
+
+    var localReady: Bool {
+        guard allowLocal, let hardwareID else { return false }
+        return localAccess.isReady(hardwareID)
+    }
+
+    func switchLocally(_ name: String) async -> LocalSwitchReply {
+        guard let hardwareID else { return .failed(LocalAccessError.unreachable("no hardware id").message) }
+        switch await localAccess.setPreset(hardwareID, name: name, budget: ModeActivation.localConfirmBudget) {
+        case .success(let outcome) where outcome.isConfirmed:
+            return .confirmed(outcome.text)
+        case .success(let outcome):
+            return .notConfirmed(outcome.text)
+        case .failure(.presetRefused(let reason)):
+            return .refused(reason)
+        case .failure(let error):
+            return .failed(error.message)
+        }
+    }
+
+    func requestViaCloud(_ name: String, settings: [String: JSONValue]) async throws -> PresetCommand? {
+        do {
+            if let client = backend as? APIClient {
+                return try await client.requestPreset(deviceID: deviceID, preset: name, settings: settings).presetCommand
+            }
+            // The demo backend: no lifecycle record, the reload's desired_preset decides.
+            _ = try await backend.activatePreset(deviceID: deviceID, preset: name, settings: settings)
+            return nil
+        } catch let error as APIError {
+            throw ModeActivationCloudError(message: error.message, code: error.code, status: error.status,
+                                           isAuthFailure: error.isAuthFailure, endpointMissing: error.endpointMissing,
+                                           isUnreachable: error.isUnreachable)
+        }
+    }
+
+    func withdrawCloudPending(commandID: String?) async throws {
+        guard let client = backend as? APIClient else { return }
+        do {
+            _ = try await client.withdrawPendingPreset(deviceID: deviceID, commandID: commandID)
+        } catch let error as APIError where error.endpointMissing || error.code == "preset_command_mismatch" {
+            // An older backend has nothing to withdraw; a newer request stays.
+        }
     }
 }
 
