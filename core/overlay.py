@@ -21,6 +21,12 @@ Truthfulness rules, enforced here and pinned by tests/test_m13_overlay.py:
 * A simulated source (virtual device, replay) says so on every frame.
 * Capabilities that are not working are listed, so the app hides or labels
   them instead of drawing nothing as if nothing were there.
+* Every null has one meaning, read from `components` (additive, WP4): each
+  perception component's own state on this frame (ok | idle | stale | failed |
+  unavailable). `det: null` with `components.object_detector == "idle"` is a
+  mode that does not use the detector (fall detection is pose-only), not a
+  broken one; "failed"/"stale"/"unavailable" ones are also in `unavailable`.
+  `pose: {"person_visible": bool}` is present only when the pose model ran.
 * Performance numbers are measured on this device by this process: the
   frame interval EMA and the models' own run-time EMAs.
 
@@ -70,6 +76,17 @@ def _display_pitch(pitch: float, calibrated: bool) -> float:
         elif p < -90.0:
             p += 180.0
     return round(max(-90.0, min(90.0, p)), 1)
+
+
+#: The states a component may report (core/perception.py STATES).
+_COMPONENT_STATES = frozenset({"ok", "idle", "stale", "failed", "unavailable"})
+
+
+def _component_state(status: Any) -> str:
+    """The component's state word only: never its reason (free text that may
+    carry an exception message) or its model details."""
+    state = getattr(status, "state", "ok")
+    return state if state in _COMPONENT_STATES else "failed"
 
 
 def _iou(a, b) -> float:
@@ -166,6 +183,10 @@ class OverlayBuilder:
                 hp["pitch_deg"] = _display_pitch(hp["pitch_deg"], bool(hp.get("calibrated")))
             doc["face"] = f
 
+        pose_visible = getattr(observation, "pose_visible", None)
+        if pose_visible is not None:
+            doc["pose"] = {"person_visible": bool(pose_visible)}
+
         if observation.hands is not None:
             doc["hands"] = [nb for hb in observation.hands if (nb := _norm_box(hb.box, w, h)) is not None]
 
@@ -188,6 +209,10 @@ class OverlayBuilder:
         # -- what is not working: hide or label it, never draw nothing.
         doc["unavailable"] = sorted(name for name, status in observation.components.items()
                                     if getattr(status, "state", "ok") not in ("ok", "idle"))
+        # -- what each null means: every component's state, the idle ones included,
+        # so "not used by this mode" is never read as "could not look".
+        doc["components"] = {str(name): _component_state(status)
+                             for name, status in observation.components.items()}
 
         # -- measured performance on this device.
         perf: dict[str, Any] = {"fps": None if self._fps is None else round(self._fps, 1)}

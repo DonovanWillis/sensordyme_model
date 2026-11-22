@@ -195,6 +195,8 @@ class Observation:
     `fresh_detections` is True only when the detector ran on THIS frame; between
     runs the latest result is carried while it is younger than max_age_s.
     `face_visible` / `hands` are None when their models did not run this frame.
+    `pose_visible` likewise: None when the pose model did not run this frame,
+    otherwise whether it found a body (a person) on it.
     """
 
     frame_id: int
@@ -215,6 +217,9 @@ class Observation:
     #: The shared tracker's live tracks (core/tracking.py), visible and coasting;
     #: None whenever `detections` is None, or when no tracker ran (a replay).
     tracks: Optional[tuple[Track, ...]] = None
+    #: Additive (WP4): whether the pose model found a body on this frame; None
+    #: when it did not run (pose-free modes, or a replay that never had it).
+    pose_visible: Optional[bool] = None
 
     def available(self, capability: str) -> bool:
         status = self.components.get(COMPONENT_OF.get(capability, ""))
@@ -554,6 +559,7 @@ class PerceptionEngine:
         self._ran: set[str] = set()  # components that ran successfully on this frame
         self._face_result: Any = None
         self._hands_result: Any = None
+        self._pose_result: Any = None
         # The detector's last successful output, parsed, and when.
         self._detections: Optional[tuple[ObjectDetection, ...]] = None
         self._detections_at: Optional[float] = None
@@ -716,6 +722,7 @@ class PerceptionEngine:
             self._ran = set()
             self._face_result = None
             self._hands_result = None
+            self._pose_result = None
             self.frames += 1
             self.frame_model_ms = 0.0
 
@@ -775,6 +782,8 @@ class PerceptionEngine:
                 self._face_result = result
             elif component == HAND_LANDMARKS:
                 self._hands_result = result
+            elif component == POSE:
+                self._pose_result = result
 
     def detector(self) -> Optional[SharedDetector]:
         """The shared detector, loading it through the loader if nobody has."""
@@ -848,6 +857,8 @@ class PerceptionEngine:
                 face_visible=face_visible, face=face, hands=hands,
                 components=self._status_unlocked(now),
                 tracks=self.tracker.tracks() if detections is not None else None,
+                pose_visible=(bool(getattr(self._pose_result, "pose_landmarks", None))
+                              if POSE in self._ran else None),
             )
             self._frame = None
             return observation
