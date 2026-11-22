@@ -1,0 +1,216 @@
+# Room scenario coverage matrices, version 1 (WP13): staged falls (elderly_monitoring /
+# fall_detection) and room presence (occupancy, workplace_safety, security_monitoring).
+#
+# DATA, not prose: evaluation/fall_metrics.py loads and validates this file (load_matrix),
+# builds the same Matrix object evaluation/scenarios.py builds for the in-cabin matrix,
+# and scores clips through evaluation/event_metrics.py. tests/test_fall_eval_schema.py pins
+# its invariants. Change it only by bumping `version`; a report records the version and
+# this file's sha256.
+#
+# A cell is CLAIMABLE only when its minimums are met (event_metrics.power). Below the
+# minimum the report prints INSUFFICIENT DATA, never a rate; with nothing recorded, NO DATA.
+#
+# Minimums, and why (same reasoning as incabin_scenarios_v1.yaml):
+#   subjects 20     intervals are bootstrapped over SUBJECTS; with fewer than ~20
+#                   participants the between-subject interval is too wide to state.
+#   events 60       per positive type: recall 0.9 on 60 events gives a Wilson 95%
+#                   interval of about 0.80-0.95. Fewer supports no product statement.
+#   negative_events 60  per must-not-alert type (sit_down, lie_on_bed, ...).
+#   exposure_hours 3.0  per alert type, from multi-hour normal-activity recordings:
+#                   zero false alerts in 3 h bounds the rate at <= 1 per hour (rule of three).
+#   clips 20        at least one clip per subject.
+#
+# WHAT THIS CAN NEVER SHOW (repeat it in every report): real falls of elderly or frail
+# people, frail gait, falls at night without an IR source, falls onto hard floors. A claim
+# from this matrix is "detects STAGED falls by healthy adults onto mats, in these
+# conditions" and nothing more.
+
+schema: sensordyme.room.scenario_matrix
+version: 1
+annotation_schema: 1  # evaluation/schemas/fall_v1.json
+
+# Applies to EVERY cell of both matrices. evaluation/fall_metrics.py refuses a file that
+# weakens any of these, and refuses a cell that claims an exemption.
+safety:
+  consenting_adults_only: true          # 18+, signed form, opt-in to evaluation use at minimum
+  children_allowed: false               # no minors as subjects OR bystanders
+  frail_or_elderly_participants: false  # staged falls are performed by healthy adults only
+  real_falls_claimed: false             # nobody is made to fall for real; results never claim real falls
+  crash_mat_required: true              # every fall and floor cell is performed onto a crash mat
+  spotter_present: true                 # a second person stands by every staged fall
+  operator_present: true                # an operator runs every session and can stop it
+  stop_any_time: true                   # any participant may stop without reason
+  warm_up_required: true                # participants warm up and rehearse the fall technique first
+  protocol: docs/VALIDATION_EVIDENCE.md
+
+matrices:
+  fall:
+    domain: fall
+    defaults:
+      minimums: {subjects: 20, clips: 20, events: 60, negative_events: 60, exposure_hours: 3.0}
+    overall:
+      minimums: {subjects: 20, clips: 20, events: 60, negative_events: 60, exposure_hours: 3.0}
+    axes:
+      distance: [near_2_4m, mid_4_6m, far_6m_plus]
+      angle: [frontal, side, oblique, overhead_corner]
+      lighting: [day, artificial, dim, night_ir, backlit_window]
+      occlusion: [none, furniture_partial, furniture_heavy, second_person]
+      fall_direction: [forward, backward, sideways, slump, from_chair]
+      surface: [crash_mat]
+      activity: [none, normal_activity, staged_fall, staged_negative]
+    required_clip_tags: [distance, angle, lighting, occlusion]
+    scoring:
+      module: fall_detection
+      abstain_fraction: 0.5
+      # fall's sustain time is the module's stillness persist time (config.yaml
+      # modules.fall_detection.stillness_duration_s); latency minus sustain is reported.
+      alerts:
+        fall: stillness_duration_s
+      # Window measured from fall onset; late_s allows the descent, the stillness time
+      # and the pose pipeline's lag. Latency from attrs.on_floor_s is reported too.
+      window: {early_s: 0.0, late_s: 6.0}
+      events:
+        fall: {role: positive, alerts: [fall]}
+        fall_from_chair: {role: positive, alerts: [fall]}
+        lie_on_bed: {role: negative, alerts: [fall]}
+        sit_down: {role: negative, alerts: [fall]}
+        bend_pick_up: {role: negative, alerts: [fall]}
+        kneel: {role: negative, alerts: [fall]}
+        leave_frame: {role: negative, alerts: [fall]}
+        exercise_on_floor: {role: boundary, alerts: [fall]}
+        controlled_lie_floor: {role: boundary, alerts: [fall]}
+    cells:
+      - id: F1_forward_fall_mat
+        title: Forward fall onto a mat, side view, near, daylight
+        tags: {fall_direction: [forward], angle: [side, oblique], distance: [near_2_4m], lighting: [day, artificial]}
+        positives: [fall]
+        negatives: []
+        checklist:
+          - warm-up and technique rehearsal on the mat first (break-fall onto forearms)
+          - stand 3 s, staged fall, lie still 20 s, get up with the spotter; x5
+        safety: ["spotter within arm's reach; mat covers the whole landing area"]
+      - id: F2_backward_sideways
+        title: Backward and sideways falls onto a mat
+        tags: {fall_direction: [backward, sideways, slump]}
+        positives: [fall]
+        negatives: []
+        checklist: ["x5 each direction; log the direction in attrs.direction"]
+        safety: ["backward falls only with a chin-tuck rehearsal; spotter behind the participant"]
+      - id: F3_from_chair
+        title: Slide or tip from a chair to the floor
+        tags: {fall_direction: [from_chair]}
+        positives: [fall_from_chair]
+        negatives: [sit_down]
+        checklist: ["sit 10 s, slide to the mat, lie still 20 s; x5; also 5 fast sits with no fall"]
+        safety: ["a stable chair with no wheels; mat in front and to both sides"]
+      - id: F4_distance_angle
+        title: Falls at mid and far distance and from an overhead corner
+        tags: {distance: [mid_4_6m, far_6m_plus], angle: [frontal, oblique, overhead_corner]}
+        positives: [fall]
+        negatives: [sit_down, bend_pick_up]
+        checklist: ["repeat F1 at each distance and camera position; log the mount height"]
+        safety: []
+      - id: F5_lighting
+        title: Dim light, backlit window and night with IR
+        tags: {lighting: [dim, night_ir, backlit_window]}
+        positives: [fall]
+        negatives: [lie_on_bed]
+        checklist:
+          - log lux at the mat; night_ir only if an IR illuminator is fitted (presence UNVERIFIED)
+          - expect abstention when pose cannot be read; the report shows the unknown rate
+        safety: ["room lit enough for the spotter to see safely; never fall in the dark"]
+      - id: F6_occlusion
+        title: Falls partly hidden by furniture or a second person
+        tags: {occlusion: [furniture_partial, furniture_heavy, second_person]}
+        positives: [fall]
+        negatives: [kneel]
+        boundary: [exercise_on_floor]
+        checklist: ["table or bed between camera and mat; second consenting adult walks past"]
+        safety: ["no furniture edge within reach of the landing area"]
+      - id: N1_legitimate_floor_and_bed
+        title: Legitimate lying, sitting, bending and kneeling (must not alert)
+        tags: {activity: [staged_negative]}
+        positives: []
+        negatives: [lie_on_bed, sit_down, bend_pick_up, kneel, leave_frame]
+        boundary: [controlled_lie_floor, exercise_on_floor]
+        checklist: ["x5 each, spaced 30 s apart; lie on the bed 60 s still"]
+        safety: []
+      - id: N2_normal_activity_exposure
+        title: Multi-hour normal activity (false alerts per hour)
+        tags: {activity: [normal_activity]}
+        positives: []
+        negatives: [sit_down, bend_pick_up, leave_frame]
+        checklist: [">= 1 h per session of walking, tidying, sitting, reading; no staged falls"]
+        safety: []
+
+  room_presence:
+    domain: room_presence
+    defaults:
+      minimums: {subjects: 20, clips: 20, events: 60, negative_events: 60, exposure_hours: 3.0}
+    overall:
+      minimums: {subjects: 20, clips: 20, events: 60, negative_events: 60, exposure_hours: 3.0}
+    axes:
+      distance: [near_2_4m, mid_4_6m, far_6m_plus]
+      angle: [frontal, side, oblique, overhead_corner]
+      lighting: [day, artificial, dim, night_ir, backlit_window]
+      occlusion: [none, furniture_partial, furniture_heavy, crowding]
+      occupancy: [empty, one, two, three_to_five, six_plus]
+      zone: [none, restricted, watched]
+    required_clip_tags: [distance, angle, lighting, occlusion, occupancy]
+    scoring:
+      module: occupancy
+      abstain_fraction: 0.5
+      # occupancy_change is log-only on the device but is the event an entry or exit
+      # should produce; it is scored so entries/exits get a recall and latency.
+      alerts:
+        occupancy_change: confirm_frames
+        capacity_exceeded: capacity_confirm_s
+        restricted_area: restricted_confirm_s
+        zone_violation: zone_confirm_s
+        person_lingering: linger_s
+        zone_dwell: dwell_s
+      window: {early_s: 0.0, late_s: 3.0}
+      events:
+        person_enters: {role: positive, alerts: [occupancy_change]}
+        person_exits: {role: positive, alerts: [occupancy_change]}
+        over_capacity: {role: positive, alerts: [capacity_exceeded]}
+        restricted_zone_entry: {role: positive, alerts: [restricted_area, zone_violation]}
+        lingering: {role: positive, alerts: [person_lingering, zone_dwell], late_s: 5.0}
+        zone_boundary_near_miss: {role: negative, alerts: [restricted_area, zone_violation]}
+        passing_through: {role: negative, alerts: [person_lingering, zone_dwell]}
+    cells:
+      - id: R1_entries_exits
+        title: Scripted entries and exits, 0 to N people
+        tags: {occupancy: [empty, one, two, three_to_five]}
+        positives: [person_enters, person_exits]
+        negatives: []
+        checklist: ["enter, stand 10 s, exit; x5 per person; then two people together"]
+        safety: []
+      - id: R2_crowding_capacity
+        title: Crowding above a configured capacity
+        tags: {occupancy: [three_to_five, six_plus], occlusion: [none, crowding]}
+        positives: [over_capacity]
+        negatives: []
+        checklist: ["set capacity on the device first and record it in attrs.capacity"]
+        safety: ["every person in frame is a consenting adult with their own form"]
+      - id: R3_restricted_zone
+        title: Restricted-zone entries and near-misses
+        tags: {zone: [restricted]}
+        positives: [restricted_zone_entry]
+        negatives: [zone_boundary_near_miss]
+        checklist: ["mark the zone on the floor and draw the same zone on the device; x5 entries, x5 near-misses"]
+        safety: []
+      - id: R4_lingering
+        title: Lingering versus passing through a watched zone
+        tags: {zone: [watched]}
+        positives: [lingering]
+        negatives: [passing_through]
+        checklist: ["record the configured linger time in attrs.configured_s"]
+        safety: []
+      - id: R5_conditions
+        title: Distance, angle, lighting and partial occlusion
+        tags: {distance: [mid_4_6m, far_6m_plus], lighting: [dim, backlit_window, night_ir]}
+        positives: [person_enters, person_exits]
+        negatives: []
+        checklist: ["repeat R1 per condition; log lux"]
+        safety: []
