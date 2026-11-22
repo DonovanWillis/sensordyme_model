@@ -45,6 +45,15 @@ DEFAULT_PATH = Path(__file__).resolve().parent.parent / "presets.yaml"
 #: Separates a preset name from its settings ("mode:variant@key=value,...").
 SETTINGS_SEPARATOR = "@"
 
+#: The longest preset command ("mode:variant@key=value,...") that the backend
+#: may store and send, and that the device must accept. It is the single limit
+#: for the whole cloud -> device path. The backend, the uplink and the dashboard
+#: all read it from here: when the backend wrote names longer than the uplink's
+#: own (shorter) text limit, the device dropped the command silently and the
+#: backend re-sent it for ever. Every catalogue preset's worst case
+#: (`max_encoded_length`) must stay at or under it (tests/test_preset_command_contract.py).
+MAX_PRESET_COMMAND_LEN = 512
+
 #: What this software can do with policies beyond what older firmware could.
 #: The device reports these (services/runtime.py `_policy_state`); the backend
 #: only sends a feature to a device that reported it, because an older device
@@ -286,6 +295,96 @@ def encode_settings(name: str, settings: Optional[dict]) -> str:
     if not settings:
         return base
     return base + SETTINGS_SEPARATOR + ",".join(f"{k}={_format(settings[k])}" for k in sorted(settings))
+
+
+def parse_preset_name(name: str) -> tuple[str, Optional[str], dict[str, str]]:
+    """"mode:variant@a=1" -> ("mode", "variant", {"a": "1"}); the one parser.
+
+    `variant` is None when the name has none. The settings values stay text, as
+    in split_settings (parse_settings types them against the schema). Use this
+    rather than `name.partition(":")[0]`, which keeps an "@settings" suffix on a
+    name without a variant ("mode@a=1" -> "mode@a=1", an unknown preset).
+    Raises PresetError for a malformed settings suffix. Aliases are not applied
+    (resolve_preset does that).
+    """
+    head, settings = split_settings(name)
+    base, sep, variant = head.partition(":")
+    return base, (variant if sep else None), settings
+
+
+def _same_value(a: Any, b: Any) -> bool:
+    """Equal values of the same kind: True is not 1 and "1" is not 1, but 2 == 2.0."""
+    if isinstance(a, bool) or isinstance(b, bool):
+        return isinstance(a, bool) and isinstance(b, bool) and a == b
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+        return float(a) == float(b)
+    return type(a) is type(b) and a == b
+
+
+def encode_settings_minimal(name: str, settings: Optional[dict],
+                            presets: Optional[dict] = None) -> str:
+    """Like encode_settings, but leaves out every value that already runs.
+
+    A setting equal to the effective default for this mode and variant (the
+    schema default, or the variant's override of it) is dropped. The device
+    already runs that value, so sending it only makes the command longer: the
+    app sends the whole settings form, defaults included. A value equal to the
+    schema default is kept when the variant overrides that setting, because
+    dropping it would hand the setting back to the variant. Keys the schema does
+    not know are kept, so validation still refuses them. An unknown preset or
+    variant gets the plain encoding.
+    """
+    head = (name or "").partition(SETTINGS_SEPARATOR)[0]
+    if not settings:
+        return head
+    presets = load_presets() if presets is None else presets
+    base, sep, variant = head.partition(":")
+    preset = presets.get(base)
+    if preset is None or (sep and variant not in (preset.get("variants") or {})):
+        return encode_settings(head, settings)
+    defaults = effective_settings(preset, variant if sep else None)
+    kept = {k: v for k, v in settings.items() if not (k in defaults and _same_value(v, defaults[k]))}
+    return encode_settings(head, kept)
+
+
+#: The longest text `_format` can produce for a finite number written with ".6g"
+#: ("-1.23457e-05", "-0.000123457").
+_MAX_FLOAT_TEXT = 12
+
+
+def _max_value_text(setting: Setting) -> int:
+    """The longest text `_format` can produce for any legal value of `setting`."""
+    if setting.type == "bool":
+        return max(len(_format(True)), len(_format(False)))
+    if setting.type == "enum":
+        return max(len(o) for o in setting.options)
+    lo, hi = float(setting.min), float(setting.max)  # number settings always have both
+    integral = bool(setting.step) and float(setting.step).is_integer()
+    if setting.step:
+        count = math.floor((hi - lo) / setting.step + 1e-6)
+        if count <= 10_000:
+            return max(len(_format(_number(round(lo + k * setting.step, 9), integral=integral)))
+                       for k in range(count + 1))
+    longest = max(len(_format(_number(lo, integral=integral))), len(_format(_number(hi, integral=integral))))
+    if integral:
+        return longest
+    return max(longest, _MAX_FLOAT_TEXT if lo < 0 else _MAX_FLOAT_TEXT - 1)
+
+
+def max_encoded_length(base: str, preset: Optional[dict] = None) -> int:
+    """The longest command `base` can produce: the longest variant name, every
+    setting present, and each one at its longest legal value. Raises PresetError
+    for an unknown preset or a malformed schema."""
+    if preset is None:
+        preset = load_presets().get(base)
+        if preset is None:
+            raise PresetError(f"unknown preset '{base}'")
+    head = max([len(base), *(len(f"{base}:{v}") for v in preset.get("variants") or {})])
+    schema = settings_schema(preset)
+    if not schema:
+        return head
+    pairs = [len(key) + 1 + _max_value_text(setting) for key, setting in schema.items()]
+    return head + len(SETTINGS_SEPARATOR) + sum(pairs) + (len(pairs) - 1)
 
 
 def parse_settings(name: str, presets: Optional[dict] = None) -> dict:
