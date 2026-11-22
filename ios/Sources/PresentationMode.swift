@@ -254,14 +254,15 @@ struct PresentationModeView: View {
                 CameraPlaceholder(interrupted: instrument.isInterrupted)
             }
         }
-        // The picture's own proportions (FeedAspectRatioKey), so the frame, the
-        // alert outline and the chips hug the picture instead of letterboxing.
+        // The picture's own proportions (FeedAspectRatioKey), so the frame and
+        // the chips hug the picture instead of letterboxing.
         .onPreferenceChange(FeedAspectRatioKey.self) { videoAspect = $0 }
         .aspectRatio(videoAspect ?? 4 / 3, contentMode: .fit)
         .frame(maxWidth: .infinity)
         .clipShape(shape)
-        .overlay(shape.strokeBorder(alerting ? SD.Colors.danger : Color.white.opacity(0.1),
-                                    lineWidth: alerting ? 3 : 1))
+        // Never a red outline around the live picture: the alert is the banner
+        // beside it, the notification and the sound.
+        .overlay(shape.strokeBorder(Color.white.opacity(0.1), lineWidth: 1))
         .overlay(alignment: .topLeading) {
             if content.hasLivePicture, aiView {
                 AIViewChrome(model: session.reader.overlayModel, compact: true)
@@ -283,8 +284,8 @@ struct PresentationModeView: View {
     }
 
     /// The newest alert is fresh: the banner is for an event ARRIVING. The
-    /// danger outline stays for the device screen's minute (`alerting`);
-    /// the banner itself steps back after 15 s, so a demo with repeated
+    /// alert state lasts the device screen's minute (`alerting`); the
+    /// banner itself steps back after 15 s, so a demo with repeated
     /// events doesn't sit under a permanent red block. Re-evaluated on the
     /// device screen's 4 s refresh.
     private var alertIsFresh: Bool {

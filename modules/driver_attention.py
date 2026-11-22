@@ -3190,30 +3190,22 @@ class DriverAttentionModule(VisionModule):
         cv2.putText(frame, f"Yaw: {self._last_yaw:.1f} deg", (10, 60), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 0), 2)
         self._draw_risk_bar(frame)
 
+        # Box colours are fixed per kind of object, never switched to an alarm
+        # colour when a condition fires: the picture looks the same whether or
+        # not something was just detected. Alert states ("phone use", "face not
+        # visible", "erratic hands") reach the person as notifications, sounds
+        # and Activity entries, not as warnings drawn over the video; the
+        # detection flags themselves are unchanged (see annotate_debug()).
         for (x1, y1, x2, y2), label in self._last_overlay_boxes:
-            is_active_phone_use = label == "cell phone" and self._phone_use_active
-            color = (0, 0, 255) if is_active_phone_use else (0, 165, 255)
-            cv2.rectangle(frame, (x1, y1), (x2, y2), color, 2)
-            cv2.putText(frame, label, (x1, max(0, y1 - 5)), cv2.FONT_HERSHEY_SIMPLEX, 0.55, color, 2)
-        hand_color = (0, 0, 255) if self._erratic_hands_active else (255, 0, 255)
+            cv2.rectangle(frame, (x1, y1), (x2, y2), (0, 165, 255), 2)
+            cv2.putText(frame, label, (x1, max(0, y1 - 5)), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 165, 255), 2)
         for x1, y1, x2, y2 in self._last_hand_boxes:
-            cv2.rectangle(frame, (x1, y1), (x2, y2), hand_color, 2)
-        if self._erratic_hands_active:
-            # y=270: below every debug-overlay line annotate_debug() may have
-            # already drawn (gaze pitch/raw pose/eye-offset/PERCLOS/state, up
-            # to y=240), so this never collides whether or not --debug is on.
-            cv2.putText(
-                frame, "ERRATIC HAND MOVEMENT", (10, 270),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 255), 2,
-            )
-        if self._face_lost_active:
-            cv2.putText(
-                frame, "FACE NOT VISIBLE", (10, 120), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255), 2
-            )
+            cv2.rectangle(frame, (x1, y1), (x2, y2), (255, 0, 255), 2)
         if self._object_detection_error is not None:
+            # A diagnostic about the device, not a detection: amber, not red.
             cv2.putText(
                 frame, "object detection: RETRYING (see terminal)", (10, frame.shape[0] - 15),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 0, 255), 2,
+                cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 165, 255), 2,
             )
         return frame
 
@@ -3237,7 +3229,9 @@ class DriverAttentionModule(VisionModule):
     def _draw_risk_bar(self, frame: np.ndarray) -> None:
         """Draw the composite risk score as a labeled, color-coded bar."""
         risk = self._last_risk_score
-        color = (0, 200, 0) if risk < 0.4 else (0, 165, 255) if risk < 0.75 else (0, 0, 255)
+        # A gauge, not an alarm: green, then amber; never red over the live
+        # picture. The score itself is unchanged.
+        color = (0, 200, 0) if risk < 0.4 else (0, 165, 255)
         x, y, w, h = 10, 82, 200, 18
         cv2.rectangle(frame, (x, y), (x + w, y + h), (90, 90, 90), 1)
         cv2.rectangle(frame, (x, y), (x + int(w * risk), y + h), color, -1)
@@ -3248,6 +3242,18 @@ class DriverAttentionModule(VisionModule):
     def annotate_debug(self, frame: np.ndarray) -> np.ndarray:
         """Full tuning overlay: raw + calibrated yaw/pitch, PERCLOS, risk inputs, state label."""
         frame = self.annotate(frame)
+        # Developer-only state labels (--debug); the product feed never shows
+        # them (see annotate()). Amber, not red.
+        if self._erratic_hands_active:
+            # y=270: below every other debug line (up to y=240).
+            cv2.putText(
+                frame, "ERRATIC HAND MOVEMENT", (10, 270),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 165, 255), 2,
+            )
+        if self._face_lost_active:
+            cv2.putText(
+                frame, "FACE NOT VISIBLE", (10, 120), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 165, 255), 2
+            )
         cv2.putText(
             frame, f"Gaze pitch: {self._last_pitch:.1f} deg (head {self._last_head_pitch:.1f})",
             (10, 145), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 255), 2

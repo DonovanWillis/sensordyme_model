@@ -1923,7 +1923,8 @@ class BabyMonitoringModule(VisionModule):
             # dashboard timeline gets only meaningful events.
 
         active = self._engine.active_detections()
-        self._status = ("ALERT: " + ", ".join(a.split(":")[-1] for a in active)) if active else (
+        # Drawn on the video, so it describes rather than alarms: no "ALERT".
+        self._status = ("detected: " + ", ".join(a.split(":")[-1] for a in active)) if active else (
             "watching" if present else "no one in view"
         )
         return events
@@ -1933,7 +1934,9 @@ class BabyMonitoringModule(VisionModule):
         h, w = frame.shape[:2]
         for zone in self._zones:
             pts = np.array([[int(x * w), int(y * h)] for x, y in zone.polygon], dtype=np.int32)
-            color = {"restricted": (0, 0, 220), "boundary": (0, 165, 255)}.get(zone.kind, (0, 200, 0))
+            # Orange, not red, for restricted zones: a zone outline is a fixed
+            # part of the picture and must not read as an alarm.
+            color = {"restricted": (43, 106, 255), "boundary": (0, 165, 255)}.get(zone.kind, (0, 200, 0))
             cv2.polylines(frame, [pts], isClosed=True, color=color, thickness=2)
             cv2.putText(frame, zone.name, tuple(int(v) for v in pts[0]), cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 1)
         identification = self._last_infant_identification
@@ -1963,7 +1966,7 @@ class BabyMonitoringModule(VisionModule):
             )
         if self._last_activity is not None and self._last_activity.ready:
             state = self._last_activity
-            color = (0, 0, 255) if state.flailing.present else (0, 220, 220)
+            color = (0, 165, 255) if state.flailing.present else (0, 220, 220)
             signals = ", ".join(
                 f"{k}={v}" for k, v in state.signals.items()
                 if "peak_speed" in k or "reversals" in k
@@ -1971,7 +1974,7 @@ class BabyMonitoringModule(VisionModule):
             cv2.putText(frame, f"flailing={state.flailing.present} {signals}",
                         (10, frame.shape[0] - 15), cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 1)
             if state.flailing.present:
-                cv2.putText(frame, "FLAILING", (10, 60), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 0, 255), 2)
+                cv2.putText(frame, "FLAILING", (10, 60), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 165, 255), 2)
         for track in self._item_tracker.tracks:
             x1, y1, x2, y2 = track.box
             speed = track.velocity()

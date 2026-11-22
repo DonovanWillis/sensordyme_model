@@ -97,16 +97,6 @@ _MAX_CONSECUTIVE_PROCESS_FAILURES = 10
 #: cadence while a viewer is connected, so logging every failure would bury the
 #: rest of the log within seconds of opening the feed.
 _ANNOTATE_FAILURE_LOG_EVERY = 300
-# How long the video overlay (_apply_alert_overlay, below) stays on after a new
-# event reaches Recent Activity -- edge-triggered on push_event, not tied to
-# module.is_alert_active()'s continuous "still ongoing" state, so a persistent
-# condition (an object still visible, a driver still distracted) does not keep
-# the screen flashing. Tracked independently of core.dashboard.FLASH_DURATION_S
-# (that one drives the web page's own DOM flash) -- same value, kept in sync
-# deliberately rather than imported, since this module only imports
-# DashboardServer lazily and this constant governs a different renderer (the
-# baked-in frame overlay used by both the cv2 --display window and /stream).
-_FLASH_DURATION_S = 1.5
 #: Longest a module swap may run before the inference check treats it as hung.
 #: Model loading on a Pi CPU fallback has been measured in tens of seconds.
 #: Capabilities that are hardware, not analysis: they keep their real state while
@@ -452,7 +442,6 @@ class DeviceRuntime:
         self._heartbeat_reset_at = time.monotonic()
         self._inference_service: Optional[_InferenceService] = None
         self._last_stream_push = 0.0
-        self._flash_until = 0.0  # monotonic time; see _FLASH_DURATION_S
         self._consecutive_process_failures = 0  # see _MAX_CONSECUTIVE_PROCESS_FAILURES
         self._consecutive_annotate_failures = 0  # see _ANNOTATE_FAILURE_LOG_EVERY
         #: Why object detection is unavailable, or None when it is available.
@@ -1557,7 +1546,6 @@ class DeviceRuntime:
         severity = "loud" if alert.severity == "critical" else "soft"
         if self.dashboard is not None:
             self.dashboard.push_event(event, severity)
-        self._flash_until = time.monotonic() + _FLASH_DURATION_S
         if self.uplink is not None and alert.notify != "silent":
             # Marked as configured. `notify: "push"` on a rule IS someone asking
             # to be told; the severity field is about how prominent it looks,
@@ -2216,8 +2204,6 @@ class DeviceRuntime:
             self.logger.log(event)
         if self.dashboard is not None:
             self.dashboard.push_event(event, item.severity)
-        if item.severity != "log":
-            self._flash_until = time.monotonic() + _FLASH_DURATION_S
         if self.uplink is not None and item.notify != "silent":
             self.uplink.push_event(event, item.severity, source=f"node:{node.id}",
                                    model=self._model_identity, notify=item.notify)
@@ -2886,7 +2872,6 @@ class DeviceRuntime:
         # A mode change is not a detection: no confidence (core/confidence.py).
         switch_event = Event.now("preset_changed", 0.0, None, "system", f"mode -> {name}")
         self.logger.log(switch_event)
-        self._flash_until = time.monotonic() + _FLASH_DURATION_S
         if self.dashboard is not None:
             self.dashboard.push_event(switch_event, "log")
         print(f"SensorDyme: switched to preset '{name}' (module '{new_module_name}')")
@@ -3033,10 +3018,6 @@ class DeviceRuntime:
                 evidence_due = True
             if self.dashboard is not None:
                 self.dashboard.push_event(event, severity)
-            # Edge-triggered: every genuinely new event reaching Recent
-            # Activity arms the flash window, regardless of severity --
-            # see _apply_alert_overlay's caller below and _FLASH_DURATION_S.
-            self._flash_until = time.monotonic() + _FLASH_DURATION_S
             if self.uplink is not None and event.type in self.alert_event_types:
                 self.uplink.push_event(event, severity, model=self._model_identity)
 
@@ -3275,9 +3256,9 @@ class DeviceRuntime:
                         print(f"  {key}: {value}")
         if self.dashboard is not None:
             # Either source can raise the alert state. A configured rule is
-            # someone explicitly asking to be alerted, so it must drive the
-            # red screen exactly as a preset's own detection does — the
-            # module's own opinion is not the only one that counts.
+            # someone explicitly asking to be alerted, so it counts exactly as
+            # a preset's own detection does — the module's own opinion is not
+            # the only one that counts. Status only: never painted on the video.
             alert_active = module.is_alert_active() or self.rule_engine.is_alert_active()
             self.dashboard.push_status(alert_active, snapshot)
 
@@ -3335,16 +3316,13 @@ class DeviceRuntime:
                         self._consecutive_annotate_failures, exc, exc_info=True,
                     )
                 view = None
-            if view is not None:
-                # Event-driven, not level-driven: flashes once per new event
-                # (see push_event/_emit_rule_alert above), not continuously for
-                # as long as module.is_alert_active() stays true -- an object
-                # that remains visible must not keep the screen flashing.
-                if now < self._flash_until:
-                    view = _apply_alert_overlay(view)
-                if want_stream:
-                    self.dashboard.push_frame(view, captured_at=captured_at)  # M8.3: X-Frame-Age-Ms
-                    self._last_stream_push = now
+            # The picture is never altered because something was detected: no
+            # red wash, no ALERT banner. A detection reaches the person as a
+            # notification, a sound and a line in Recent Activity -- a camera
+            # that turns red on every event reads as a camera malfunctioning.
+            if view is not None and want_stream:
+                self.dashboard.push_frame(view, captured_at=captured_at)  # M8.3: X-Frame-Age-Ms
+                self._last_stream_push = now
         if self.display and view is not None:
             cv2.imshow(self.window_name, view)
             key = cv2.waitKey(1) & 0xFF
@@ -3540,20 +3518,3 @@ class DeviceRuntime:
             if self.display:
                 cv2.destroyAllWindows()
             log.info("shutdown complete")
-
-
-def _apply_alert_overlay(view):
-    """Flash the frame red and stamp an ALERT banner on it (moved from main.py)."""
-    overlay = view.copy()
-    overlay[:] = (0, 0, 255)
-    view = cv2.addWeighted(overlay, 0.45, view, 0.55, 0)
-    cv2.putText(
-        view,
-        "ALERT",
-        (max(0, view.shape[1] // 2 - 90), 60),
-        cv2.FONT_HERSHEY_SIMPLEX,
-        1.6,
-        (255, 255, 255),
-        3,
-    )
-    return view

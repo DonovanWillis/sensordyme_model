@@ -122,16 +122,18 @@ struct AIBoxStyle {
     let lineWidth: CGFloat
     let label: String?
 
+    /// Drawn on the live picture, so an alert is amber, never red: a detection
+    /// reaches the person as a notification, a sound and an Activity entry.
     static func make(_ d: LiveOverlay.Detection, alertActive: Bool) -> AIBoxStyle {
         let id = d.track.map { " #\($0)" } ?? ""
         switch (d.label, d.role) {
         case ("person", .driver?):
-            return AIBoxStyle(color: alertActive ? SD.Colors.danger : SD.Colors.textPrimary, lineWidth: 1.6,
+            return AIBoxStyle(color: alertActive ? SD.Colors.warning : SD.Colors.textPrimary, lineWidth: 1.6,
                               label: "Driver\(id)")
         case ("person", _):
             return AIBoxStyle(color: SD.Colors.textTertiary, lineWidth: 1, label: "Person\(id)")
         case ("phone", .driver?):
-            return AIBoxStyle(color: alertActive ? SD.Colors.danger : SD.Colors.warning, lineWidth: 1.6,
+            return AIBoxStyle(color: SD.Colors.warning, lineWidth: 1.6,
                               label: "Phone · driver\(id)")
         case ("phone", .other?):
             return AIBoxStyle(color: SD.Colors.textTertiary, lineWidth: 1, label: "Phone · other\(id)")
@@ -256,6 +258,10 @@ extension LiveAnalysisState.Kind {
         case .notAnalysed, .waiting, .unsupported: SD.Colors.textTertiary
         }
     }
+
+    /// The same, for marks drawn over the live picture: an alert is amber
+    /// there, never red. (`tint` is unchanged for the panel below the camera.)
+    var footageTint: Color { self == .alert ? SD.Colors.warning : tint }
 }
 
 extension BehaviourStripItem.Tone {
@@ -266,21 +272,28 @@ extension BehaviourStripItem.Tone {
         case .neutral: SD.Colors.textSecondary
         }
     }
+
+    /// Over the live picture a confirmed behaviour is amber, never red.
+    var footageTint: Color { self == .confirmed ? SD.Colors.warning : tint }
 }
 
 /// One behaviour: "Head turned away · 2.1 s", amber while developing, the
-/// alert colour once confirmed. The phase is also a word for VoiceOver.
+/// alert colour once confirmed (amber too when drawn over the live picture).
+/// The phase is also a word for VoiceOver.
 struct BehaviourChip: View {
     let item: BehaviourStripItem
+    /// Drawn over the live picture (the AI view chrome), not in the panel.
+    var onFootage = false
+    private var color: Color { onFootage ? item.tone.footageTint : item.tone.tint }
     var body: some View {
         HStack(spacing: 6) {
-            Circle().fill(item.tone.tint).frame(width: 7, height: 7).accessibilityHidden(true)
+            Circle().fill(color).frame(width: 7, height: 7).accessibilityHidden(true)
             Text(item.text)
                 .font(SD.Typography.caption.weight(.semibold).monospacedDigit())
                 .foregroundStyle(SD.Colors.textPrimary)
                 .lineLimit(1)
         }
-        .footagePlate(tint: item.tone == .neutral ? nil : item.tone.tint)
+        .footagePlate(tint: item.tone == .neutral ? nil : color)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(item.spoken)
     }
@@ -301,7 +314,7 @@ struct AIViewChrome: View {
             HStack(spacing: 6) {
                 Image(systemName: panel.state.kind.symbol)
                     .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(panel.state.kind.tint)
+                    .foregroundStyle(panel.state.kind.footageTint)
                     .accessibilityHidden(true)
                 Text(panel.state.kind == .behaviour || panel.state.kind == .alert
                      ? (panel.state.kind == .alert ? "Alert condition" : "Developing") : panel.state.headline)
@@ -316,7 +329,7 @@ struct AIViewChrome: View {
             .accessibilityIdentifier("ai.state")
 
             ForEach(compact ? Array(panel.behaviours.prefix(1)) : panel.behaviours) { item in
-                BehaviourChip(item: item)
+                BehaviourChip(item: item, onFootage: true)
                     .accessibilityIdentifier("ai.behaviour")
             }
             if !compact {
@@ -335,7 +348,7 @@ struct AIViewChrome: View {
                         .font(SD.Typography.caption)
                         .foregroundStyle(SD.Colors.textPrimary)
                         .lineLimit(2)
-                        .footagePlate(tint: why.isAlert ? SD.Colors.danger : nil)
+                        .footagePlate(tint: why.isAlert ? SD.Colors.warning : nil)  // amber over the picture, never red
                         .accessibilityLabel("Why: \(why.text)")
                         .accessibilityIdentifier("ai.why")
                 }

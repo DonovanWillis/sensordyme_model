@@ -5,7 +5,7 @@ a live feed, an alert timeline, and session analytics. The detection engine stay
 untouched; this is purely a presentation layer that any driver-monitoring module feeds:
 
   * live annotated video (MJPEG over localhost)
-  * a big current-status card (state, alert flash, risk gauge)
+  * a quiet status line and risk gauge -- never drawn over the video
   * a real-time alert timeline (every event, color-coded by severity)
   * session analytics (uptime, alert counts by type, a rolling risk sparkline)
 
@@ -58,13 +58,14 @@ _STREAM_FPS = 12  # cap on frames pushed to a connected viewer (detection still 
 _MAX_EVENTS = 200
 _MAX_RISK_POINTS = 360  # ~6 minutes at 1 sample/s
 
-# How long the "flash red" signal stays true after a new event lands in Recent
+# How long the `flash_active` signal stays true after a new event lands in Recent
 # Activity. Deliberately EDGE-triggered (once per event, for this long), not
 # tied to is_alert_active()'s continuous "is a condition still ongoing" state:
 # an object that remains visible must not keep the screen flashing, but every
-# genuinely new event must produce a visible flash even for a page polling at
-# 1 sample/s. services/runtime.py tracks the same duration independently for
-# the baked-in MJPEG/cv2 overlay; this one drives the web page's own flash.
+# genuinely new event must be observable even by a client polling at 1 sample/s.
+# Kept as the `flash_active` field of /api/state for API compatibility; neither
+# this page nor the video draws a flash from it any more (no red treatment of
+# the live picture).
 FLASH_DURATION_S = 1.5
 
 #: How long a /stream write may block before the viewer is dropped. Each viewer
@@ -1145,9 +1146,9 @@ class DashboardServer:
         Every call here is a genuinely new event reaching Recent Activity (this
         is THE single choke point every event type -- built-in or AI-configured
         rule -- passes through; see services/runtime.py), so this is also
-        where the edge-triggered flash signal is armed. Deliberately NOT
-        gated on severity: the product requirement is "every new event
-        flashes", not just loud ones.
+        where the edge-triggered `flash_active` signal is armed (reported in
+        /api/state; nothing is drawn from it). Deliberately NOT gated on
+        severity: every new event arms it, not just loud ones.
         """
         with self._lock:
             self._events.appendleft(
@@ -1264,10 +1265,10 @@ class DashboardServer:
     def flash_active(self, now: Optional[float] = None) -> bool:
         """True for FLASH_DURATION_S after the most recent push_event() call.
 
-        Edge-triggered, not level-triggered: this is what lets the web page
-        flash red once per new event and then return to normal, instead of
-        flashing continuously for as long as an underlying condition (an
-        object still visible, a driver still distracted) remains true.
+        Edge-triggered, not level-triggered: true once per new event and then
+        false again, not for as long as an underlying condition (an object
+        still visible, a driver still distracted) remains true. Reported as
+        `flash_active` in /api/state; nothing draws a red flash from it.
         """
         with self._lock:
             return (time.time() if now is None else now) < self._flash_until
@@ -1510,19 +1511,12 @@ _PAGE = """<!DOCTYPE html>
           padding:14px; box-shadow:0 1px 3px rgba(20,30,60,.06); }
   .video { position:relative; overflow:hidden; padding:0; }
   .video img { width:100%; display:block; border-radius:16px; }
-  .pill { position:absolute; top:12px; left:12px; padding:6px 14px; border-radius:999px;
-          font-weight:700; font-size:14px; color:#fff; background:var(--ok);
-          box-shadow:0 2px 8px rgba(0,0,0,.25); transition:background .2s; }
-  .pill.alert { background:var(--bad); animation:pulse 1s infinite; }
-  @keyframes pulse { 50% { opacity:.55; } }
-  /* Event-driven flash: a brief red wash over the video, once per NEW event
-     landing in Recent Activity -- decoupled from .pill.alert above, which
-     tracks whether a condition is still ONGOING. Fades in fast, out slower,
-     so a rapid string of events reads as "still flashing" rather than
-     visibly stuttering. */
-  .flash-overlay { position:absolute; inset:0; background:var(--bad); opacity:0;
-                    pointer-events:none; transition:opacity .6s ease-out; border-radius:16px; }
-  .flash-overlay.on { opacity:.5; transition:opacity .08s ease-in; }
+  /* The video is never covered: no ALERT pill, no pulse, no red flash. The
+     alert state is a quiet line in the header; events are listed in the
+     timeline. (/api/state still reports alert_active and flash_active.) */
+  .status { display:inline-flex; align-items:center; gap:6px; font-size:13px; color:var(--muted); }
+  .status i { width:8px; height:8px; border-radius:50%; background:var(--ok); display:inline-block; }
+  .status.active i { background:var(--warn); }
   h2 { font-size:13px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted);
        margin-bottom:10px; }
   .stats { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin-bottom:12px; }
@@ -1542,13 +1536,12 @@ _PAGE = """<!DOCTYPE html>
   .chip b { color:var(--accent); }
   .empty { color:var(--muted); font-size:13px; padding:14px 2px; }
 </style></head><body><div class="wrap">
-<header><h1>SensorDyme</h1><div class="sub" id="sub">connecting…</div></header>
+<header><h1>SensorDyme</h1><div class="sub" id="sub">connecting…</div>
+  <span class="status" id="status"><i></i><span id="statusText">Monitoring</span></span></header>
 <div class="grid">
   <div>
     <div class="card video">
       <img id="cam" src="/stream" alt="live camera">
-      <div class="pill" id="pill">OK</div>
-      <div class="flash-overlay" id="flashOverlay"></div>
     </div>
     <div class="card" style="margin-top:14px">
       <h2>Risk — last 6 minutes</h2>
@@ -1614,10 +1607,9 @@ async function tick(){
     document.getElementById("total").textContent = s.total_events;
     const risk = s.risk.length ? s.risk[s.risk.length-1] : 0;
     document.getElementById("risknow").textContent = Math.round(risk*100)+"%";
-    const pill = document.getElementById("pill");
-    pill.textContent = s.alert_active ? "ALERT" : "OK";
-    pill.className = "pill" + (s.alert_active ? " alert" : "");
-    document.getElementById("flashOverlay").classList.toggle("on", !!s.flash_active);
+    // Status text only: nothing on the video changes when something is detected.
+    document.getElementById("statusText").textContent = s.alert_active ? "Activity in progress" : "Monitoring";
+    document.getElementById("status").className = "status" + (s.alert_active ? " active" : "");
     document.getElementById("counts").innerHTML = s.counts.map(c=>`<span class="chip">${esc(c.type)} <b>${esc(c.n)}</b></span>`).join("") || '<span class="empty">no alerts yet</span>';
     document.getElementById("timeline").innerHTML = s.events.length ? s.events.map(e=>
       `<li><span class="dot ${esc(e.severity)}"></span><span class="t">${esc(e.time)}</span>

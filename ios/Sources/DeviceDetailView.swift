@@ -116,8 +116,8 @@ struct DeviceDetailView: View {
     private let refreshTimer = Timer.publish(every: 4, on: .main, in: .common).autoconnect()
     @State private var timedReloadInFlight = false
 
-    /// A loud alert in the last minute lights up the feed border + status.
-    /// Whether to show the red alert state.
+    /// A loud or configured alert in the last minute: drives the status readout,
+    /// its sentence, and the alert shown in presentation. Never a red border.
     ///
     /// Matches what the notification layer decides, so the screen and the phone
     /// never disagree about the same moment. Testing severity alone excluded
@@ -944,8 +944,9 @@ struct DeviceDetailView: View {
             : AnyLayout(HStackLayout(spacing: SD.Space.xs))
         return layout {
             Button { alertOpenProblem = nil; showHistory = true } label: {
-                InstrumentKey(icon: "clock.arrow.circlepath", title: "Activity",
-                              badge: alertActive ? "Alert" : nil, badgeColor: SD.Colors.danger)
+                // No red "Alert" label: a recent alert is already stated in
+                // the readout line above and arrives as a notification.
+                InstrumentKey(icon: "clock.arrow.circlepath", title: "Activity")
             }
             .buttonStyle(SDPressStyle())
             .accessibilityLabel(alertActive ? "Activity, alert in the last minute" : "Activity")

@@ -2,10 +2,12 @@ import SwiftUI
 
 // MARK: - Live feed area: real MJPEG on the LAN, simulated viewport in demo mode.
 
+/// The camera, and nothing else. A detection never changes how this looks: no
+/// red border, no overlay, no animation. Detections reach the person as
+/// notifications, sounds and Activity entries.
 struct FeedCard: View {
     @EnvironmentObject private var state: AppState
     let device: Device
-    let alertActive: Bool
 
     private var isLiveFeed: Bool {
         !state.isDemo && !state.deviceLocalURL.isEmpty && URL(string: state.deviceLocalURL) != nil
@@ -19,7 +21,7 @@ struct FeedCard: View {
     var body: some View {
         ZStack {
             if state.isDemo {
-                SimulatedFeedView(preset: device.activePreset ?? "driver_safety", alert: alertActive)
+                SimulatedFeedView(preset: device.activePreset ?? "driver_safety", alert: false)
             } else if isLiveFeed, let url = URL(string: state.deviceLocalURL) {
                 MJPEGView(url: url)  // MJPEGView appends /stream (and the device token) itself
             } else {
@@ -34,10 +36,8 @@ struct FeedCard: View {
         .clipShape(RoundedRectangle(cornerRadius: SD.Radius.lg, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: SD.Radius.lg, style: .continuous)
-                .strokeBorder(alertActive ? SD.Colors.danger : SD.Colors.borderStrong,
-                              lineWidth: alertActive ? 2 : 1)
+                .strokeBorder(SD.Colors.borderStrong, lineWidth: 1)
         )
-        .animation(.easeInOut(duration: 0.4), value: alertActive)
     }
 
     private var feedPlaceholder: some View {
@@ -77,9 +77,10 @@ struct SimulatedFeedView: View {
                     .scaleEffect(1 + 0.02 * sin(t * 1.4))
                     .offset(x: 12 * sin(t * 0.35), y: 8)
 
-                // tracking box drifting like a live detector
+                // tracking box drifting like a live detector. Amber while
+                // alerting, never alarm red: the picture is not an alarm.
                 RoundedRectangle(cornerRadius: 4)
-                    .strokeBorder(alert ? SD.Colors.danger : SD.Colors.textPrimary.opacity(0.7), lineWidth: 1.5)
+                    .strokeBorder(alert ? SD.Colors.warning : SD.Colors.textPrimary.opacity(0.7), lineWidth: 1.5)
                     .frame(width: 130, height: 150)
                     .offset(x: 12 * sin(t * 0.35), y: 4 + 4 * sin(t * 0.9))
 

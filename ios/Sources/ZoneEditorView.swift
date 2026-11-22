@@ -72,7 +72,7 @@ struct ZoneEditorView: View {
     private var canvas: some View {
         GeometryReader { geometry in
             ZStack {
-                FeedCard(device: device, alertActive: false)
+                FeedCard(device: device)
 
                 // Existing zones, dimmed while drawing so the new one is legible.
                 ForEach(zones) { zone in

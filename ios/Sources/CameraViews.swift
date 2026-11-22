@@ -90,12 +90,14 @@ struct CameraViewport: View {
 
     private var source: CameraSource { CameraSource(state: state, device: device) }
 
-    /// The frame is quiet unless the state calls for it: an alert or a failure
-    /// in danger, a degradation in amber. Ready is not outlined in green: the
-    /// readout below says it, and a green box around a picture reads as "safe".
+    /// The frame is quiet unless the device itself is in trouble: a failure in
+    /// danger, a degradation in amber. An alert never changes it: a detection
+    /// reaches the person as a notification, a sound and an Activity entry,
+    /// not as a red border around the live picture. Ready is not outlined in
+    /// green: the readout below says it, and a green box reads as "safe".
     private var frameColor: Color {
         switch instrument.kind {
-        case .alert, .failed: SD.Colors.danger
+        case .failed: SD.Colors.danger
         case .degraded: SD.Colors.warning.opacity(0.7)
         default: Color.white.opacity(0.08)
         }
@@ -120,7 +122,7 @@ struct CameraViewport: View {
         }
         .frame(maxWidth: .infinity)
         .clipShape(shape)
-        .overlay(shape.strokeBorder(frameColor, lineWidth: instrument.kind == .alert ? 2 : 1))
+        .overlay(shape.strokeBorder(frameColor, lineWidth: 1))
         .overlay(alignment: .topLeading) {
             if case .live = source.kind {
                 VStack(alignment: .leading, spacing: 6) {
@@ -396,8 +398,9 @@ struct LiveCameraView: View {
     /// ("On-/line", M8.4 AX audit, camera_ax5.png).
     @ViewBuilder private var statusLine: some View {
         let readout = HStack(alignment: .firstTextBaseline, spacing: SD.Space.xs) {
+            // Drawn over the live picture: an alert is amber here, never red.
             Image(systemName: instrument.symbol)
-                .foregroundStyle(instrument.kind.tint)
+                .foregroundStyle(instrument.kind == .alert ? SD.Colors.warning : instrument.kind.tint)
                 .accessibilityHidden(true)
             Text(instrument.word)
                 .foregroundStyle(SD.Colors.textPrimary)

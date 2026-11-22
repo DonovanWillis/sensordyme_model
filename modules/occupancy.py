@@ -554,8 +554,8 @@ class OccupancyModule(VisionModule):
         h, w = frame.shape[:2]
         for zone in self._zones:
             pts = np.array([[int(x * w), int(y * h)] for x, y in zone.polygon], dtype=np.int32)
-            cv2.polylines(frame, [pts], isClosed=True, color=(0, 0, 220), thickness=2)
-            cv2.putText(frame, zone.name, tuple(pts[0]), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 220), 1)
+            cv2.polylines(frame, [pts], isClosed=True, color=(43, 106, 255), thickness=2)
+            cv2.putText(frame, zone.name, tuple(pts[0]), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (43, 106, 255), 1)
 
         # Per-person track id (only populated when zones are configured — see
         # process()), so "3 people entered" reads as Person 1/2/3 rather than
@@ -567,11 +567,11 @@ class OccupancyModule(VisionModule):
         labels = self._last_labels or []
         for index, (x1, y1, x2, y2) in enumerate(self._last_boxes):
             label = labels[index] if index < len(labels) else "object"
-            # What someone explicitly asked about is drawn in the alert colour,
-            # so the frame agrees with the alert rather than needing to be read
-            # alongside it.
+            # What someone explicitly asked about is drawn in ORYN's signal
+            # orange so it stands out from everything else -- deliberately not
+            # red: highlighting what you asked about is not an alarm.
             requested = label in self._extra_labels
-            colour = (0, 0, 235) if requested else (0, 200, 0)   # BGR
+            colour = (43, 106, 255) if requested else (0, 200, 0)   # BGR
             cv2.rectangle(frame, (x1, y1), (x2, y2), colour, 3 if requested else 2)
             caption = label.title()
             (tw, th), _ = cv2.getTextSize(caption, cv2.FONT_HERSHEY_SIMPLEX, 0.55, 2)
