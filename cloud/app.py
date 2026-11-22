@@ -67,13 +67,14 @@ from core import health_stamp
 from core.behavior.experimental import is_experimental as _is_experimental_type
 from core.logging_setup import describe_failure, mask_phone
 from core.presets import (
+    MAX_PRESET_COMMAND_LEN,
     SETTINGS_SEPARATOR,
     PresetError,
     catalog_entries,
     catalog_version,
     device_availability,
     effective_settings,
-    encode_settings,
+    encode_settings_minimal,
     load_planned,
     load_presets,
     parse_settings,
@@ -632,6 +633,13 @@ def init_db() -> None:
             # Unlike desired_protection it is never cleared, so the status can
             # say confirmed / mismatch / timed_out after delivery ends.
             "ALTER TABLE devices ADD COLUMN protection_request TEXT",
+            # The last named-mode request and what became of it (JSON {id,
+            # target, requested_at, timeout_s, outcome, ...}, see
+            # _preset_command). Like protection_request it is never cleared by
+            # delivery, so the app can tell confirmed / refused / timed_out /
+            # superseded apart after desired_preset is gone. NULL for rows
+            # written before it existed: such a desired_preset times out.
+            "ALTER TABLE devices ADD COLUMN preset_command TEXT",
             # M8.4 Decision C: the OWNER's camera-only choice (JSON {camera_only,
             # id, requested_at}). NULL -- every existing row after this
             # migration -- means OFF: no live camera while monitoring is stopped.
@@ -1673,6 +1681,212 @@ def _record_protection_ack(conn: sqlite3.Connection, device_id: int, reported_bl
     conn.execute("UPDATE devices SET protection_request = ? WHERE id = ?", (json.dumps(record), device_id))
 
 
+# ---------------------------------------------------------------- preset command lifecycle
+#: How long a named-mode request may go unacknowledged before it is withdrawn
+#: with outcome `timed_out` (modelled on PROTECTION_ACK_TIMEOUT_S). A device that
+#: reports it is applying THIS mode (monitoring.preset_switch) gets a fresh
+#: window from that report: a module swap with a model load takes a while.
+PRESET_ACK_TIMEOUT_S = 45.0
+#: Every outcome a preset_command can have. Only `pending` is still delivered.
+PRESET_OUTCOMES = ("pending", "confirmed", "refused", "timed_out", "superseded")
+#: preset_switch.source values that mean someone chose a mode ON the device.
+_LOCAL_SWITCH_SOURCES = ("local", "dashboard")
+_SWITCH_STATES = ("applying", "active", "degraded", "failed")
+
+
+def _preset_switch(monitoring: Optional[dict]) -> Optional[dict]:
+    """The device's report of its last mode switch (monitoring.preset_switch), cleaned.
+
+    {target, state, source, switched_at, code}; None for firmware that does not
+    report one. Bounded like every other device-supplied text."""
+    raw = (monitoring or {}).get("preset_switch") if isinstance(monitoring, dict) else None
+    if not isinstance(raw, dict):
+        return None
+    target = raw.get("target")
+    if not isinstance(target, str) or not target:
+        return None
+    state, source, code = raw.get("state"), raw.get("source"), raw.get("code")
+    return {
+        "target": target[:MAX_PRESET_COMMAND_LEN],
+        "state": state if state in _SWITCH_STATES else None,
+        "source": source[:32] if isinstance(source, str) and source else None,
+        "switched_at": _reported_at(raw.get("switched_at")),
+        "code": code[:64] if isinstance(code, str) and code else None,
+    }
+
+
+def _switch_identity(switch: Optional[dict]) -> str:
+    """Which switch a preset_switch report describes, not how far it has got.
+
+    Target, source and the device's own switched_at: the state moving from
+    applying to active is the SAME switch. Compared by content, never against
+    the backend clock -- the device's clock is its own."""
+    if switch is None:
+        return ""
+    key = json.dumps([switch["target"], switch["source"], switch["switched_at"]], sort_keys=True)
+    return hashlib.sha256(key.encode()).hexdigest()[:16]
+
+
+def _new_preset_command(target: str, now: float, stored_monitoring: Optional[str]) -> dict:
+    """The record set_preset stores beside a fresh desired_preset."""
+    return {
+        "id": secrets.token_hex(6),
+        "target": target,
+        "requested_at": now,
+        "timeout_s": PRESET_ACK_TIMEOUT_S,
+        "outcome": "pending",
+        # The switch the device had ALREADY reported: only a different one can
+        # be a local choice made after this request.
+        "switch_baseline": _switch_identity(_preset_switch(_monitoring_payload(stored_monitoring))),
+    }
+
+
+def _preset_deadline(record: dict) -> Optional[float]:
+    start = _reported_at(record.get("acked_at")) or _reported_at(record.get("requested_at"))
+    timeout = _reported_at(record.get("timeout_s"))
+    if start is None:
+        return None
+    return start + (timeout if timeout is not None and timeout > 0 else PRESET_ACK_TIMEOUT_S)
+
+
+def _resolved_preset_command(record: dict, outcome: str, now: float,
+                             code: Optional[str] = None, reason: Optional[str] = None) -> dict:
+    return {**record, "outcome": outcome, "resolved_at": now,
+            "code": code[:64] if code else None, "reason": str(reason)[:500] if reason else None}
+
+
+def _preset_command(row: sqlite3.Row, now: float) -> Optional[dict]:
+    """The last named-mode request and its outcome, as the app reads it.
+
+    outcome   pending     stored, not applied yet, still delivered
+              confirmed   the device reported this mode running
+              refused     the device (or the backend, for its role) refused it
+              timed_out   not acknowledged within timeout_s: withdrawn, never sent again
+              superseded  a mode chosen on the device, or the app withdrawing it
+                          (DELETE .../preset/pending), replaced it
+    A pending request past its deadline reads as timed_out at once, before the
+    device's next poll writes it so: it will not be sent again either way.
+    """
+    columns = row.keys()
+    record = _loads_dict(row["preset_command"] if "preset_command" in columns else None)
+    command_id, target = record.get("id"), record.get("target")
+    if not isinstance(command_id, str) or not isinstance(target, str):
+        return None
+    outcome = record.get("outcome") if record.get("outcome") in PRESET_OUTCOMES else "timed_out"
+    requested = _reported_at(record.get("requested_at"))
+    deadline = _preset_deadline(record)
+    code, reason = record.get("code"), record.get("reason")
+    if outcome == "pending" and (deadline is None or now >= deadline or row["desired_preset"] != target):
+        # Past its deadline, or no longer the stored request (an old row): not delivered.
+        outcome, code = "timed_out", "timed_out"
+        reason = f"the device did not confirm this mode within {int(_reported_at(record.get('timeout_s')) or PRESET_ACK_TIMEOUT_S)} s"
+    return {
+        "id": command_id[:64],
+        "target": target[:MAX_PRESET_COMMAND_LEN],
+        "outcome": outcome,
+        "delivering": outcome == "pending",
+        "requested_at": requested,
+        "age_s": None if requested is None else round(max(0.0, now - requested), 1),
+        "timeout_s": _reported_at(record.get("timeout_s")) or PRESET_ACK_TIMEOUT_S,
+        "deadline_at": deadline,
+        "acked_at": _reported_at(record.get("acked_at")),
+        "resolved_at": _reported_at(record.get("resolved_at")),
+        "code": code[:64] if isinstance(code, str) and code else None,
+        "reason": reason[:500] if isinstance(reason, str) and reason else None,
+    }
+
+
+def _visible_desired_preset(row: sqlite3.Row, now: float) -> Optional[str]:
+    """desired_preset as the app should see it: None once its request has timed
+    out (the device's next poll withdraws it; it is never delivered again)."""
+    desired = row["desired_preset"]
+    if not desired:
+        return desired
+    command = _preset_command(row, now)
+    if command is not None and command["target"] == desired and command["outcome"] != "pending":
+        return None
+    return desired
+
+
+def _converge_preset_command(conn: sqlite3.Connection, device_id: int, row: sqlite3.Row,
+                             desired: Optional[str], resolution: Optional[tuple],
+                             monitoring: Optional[dict], now: float) -> Optional[str]:
+    """Advance the stored request's lifecycle on a device report; the desired_preset left.
+
+    `resolution` is what ingest's own checks already decided (confirmed,
+    refused). Then, for a request still pending:
+      superseded  this report's preset_switch is a NEW switch (not the one the
+                  device had reported when the request was made), chosen on the
+                  device (source local/dashboard), to another mode
+      refused     the device reports this very switch failed
+      acked       the device reports it is applying this mode: a fresh window
+      timed_out   past its deadline -- withdrawn and recorded in preset_rejection
+    A desired_preset with no pending record of its own (stored before this
+    lifecycle existed, or written by a tool) has no known age: it times out now
+    instead of being delivered late over whatever the device runs today.
+    Every write is a compare-and-swap on what `row` read, like desired_preset.
+    """
+    stored_json = row["preset_command"]
+    record = _loads_dict(stored_json)
+    tracked = record.get("outcome") == "pending" and isinstance(record.get("id"), str)
+
+    def latch(new_record: dict) -> None:
+        conn.execute("UPDATE devices SET preset_command = ? WHERE id = ? AND preset_command IS ?",
+                     (json.dumps(new_record), device_id, stored_json))
+
+    if resolution is not None:
+        request, outcome, code, reason = resolution
+        if tracked and record.get("target") == request:
+            latch(_resolved_preset_command(record, outcome, now, code, reason))
+        return desired
+    if not desired:
+        return desired
+
+    outcome = code = reason = None
+    if not tracked or record.get("target") != desired:
+        record = {"id": secrets.token_hex(6), "target": desired, "requested_at": None,
+                  "timeout_s": PRESET_ACK_TIMEOUT_S, "outcome": "pending"}
+        outcome, code = "timed_out", "timed_out"
+        reason = "this mode request predates delivery tracking and was never confirmed by the device"
+    else:
+        switch = _preset_switch(monitoring)
+        if switch is not None and _switch_identity(switch) != record.get("switch_baseline"):
+            mine = same_preset(switch["target"], desired)
+            if not mine and switch["source"] in _LOCAL_SWITCH_SOURCES:
+                outcome, code = "superseded", "local_switch"
+                chosen = switch["target"].partition(SETTINGS_SEPARATOR)[0][:64]
+                reason = f"'{chosen}' was chosen on the device after this request"
+            elif mine and switch["state"] == "failed":
+                outcome, code = "refused", switch["code"] or "switch_failed"
+                reason = "the device could not start this mode"
+            elif mine and switch["state"] == "applying" and record.get("acked_at") is None:
+                record = {**record, "acked_at": now}
+        if outcome is None:
+            deadline = _preset_deadline(record)
+            if deadline is None or now >= deadline:
+                outcome, code = "timed_out", "timed_out"
+                timeout = int(_reported_at(record.get("timeout_s")) or PRESET_ACK_TIMEOUT_S)
+                reason = f"the device did not confirm this mode within {timeout} s; it will not be sent again"
+    if outcome is None:
+        if record != _loads_dict(stored_json):
+            latch(record)  # acknowledged
+        return desired
+
+    if outcome == "superseded":
+        cleared = conn.execute("UPDATE devices SET desired_preset = NULL WHERE id = ? AND desired_preset = ?",
+                               (device_id, desired)).rowcount
+    else:
+        cleared = conn.execute(
+            "UPDATE devices SET desired_preset = NULL, preset_rejection = ? WHERE id = ? AND desired_preset = ?",
+            (json.dumps({"preset": desired, "code": code, "reason": reason, "at": now}), device_id, desired),
+        ).rowcount
+    if not cleared:
+        return desired  # a new request landed meanwhile: it has its own record
+    latch(_resolved_preset_command(record, outcome, now, code, reason))
+    log.info("preset command on device %s: %s (%s)", device_id, outcome, code)
+    return None
+
+
 def _device_status(row: sqlite3.Row, now: float) -> dict:
     """The typed status the app renders (docs/APP_STATUS_CONTRACT.md).
 
@@ -1976,6 +2190,31 @@ def _bearer_revoked(presented: str) -> Optional[int]:
     return None
 
 
+def _device_for_bearer(conn: sqlite3.Connection, presented: str) -> Optional[sqlite3.Row]:
+    """The device whose CURRENT key is `presented`, compared in constant time.
+
+    Found by the key's public id (a one-way hash, safe to index), then checked
+    with hmac.compare_digest, so the secret is never an SQL equality operand
+    whose comparison time depends on how much of it matched. The previous key
+    of a rotation stays signed-only, as before. A key under 16 bytes has no id
+    (legacy only, see _backfill_auth_kids) and is looked up as it always was.
+    """
+    try:
+        kid = sd_auth.key_id(presented)
+    except ValueError:
+        return conn.execute("SELECT * FROM devices WHERE device_key = ?", (presented,)).fetchone()
+    rows = conn.execute("SELECT * FROM devices WHERE auth_kid = ?", (kid,)).fetchall()
+    if not rows:
+        # A row inserted by a tool that predates sd-auth-v1 has no auth_kid yet.
+        _backfill_auth_kids(conn)
+        rows = conn.execute("SELECT * FROM devices WHERE auth_kid = ?", (kid,)).fetchall()
+    presented_bytes = presented.encode()
+    for row in rows:
+        if hmac.compare_digest(str(row["device_key"] or "").encode(), presented_bytes):
+            return row
+    return None
+
+
 async def current_device(request: Request, x_device_key: str = Header(default=""),
                          x_sd_auth: str = Header(default=""), x_sd_nonce: str = Header(default="")) -> sqlite3.Row:
     """FastAPI dependency: authenticate a device request (sd-auth-v1 or legacy key).
@@ -2027,7 +2266,7 @@ async def current_device(request: Request, x_device_key: str = Header(default=""
         request.state.sd_auth = (key, parsed.nonce)
         return row
     with db() as conn:
-        row = conn.execute("SELECT * FROM devices WHERE device_key = ?", (x_device_key,)).fetchone()
+        row = _device_for_bearer(conn, x_device_key)
     if row is None:
         revoked_device = _bearer_revoked(x_device_key) if x_device_key else None
         if revoked_device is not None:
@@ -2665,7 +2904,7 @@ class DeleteAccountBody(BaseModel):
 _OWNER_DEVICE_COLUMNS = (
     "zones", "ai_rules", "ai_rules_draft", "ai_rules_promoted_from", "desired_preset", "desired_protection",
     "protection_request", "desired_nodes", "preset_rejection", "nodes_rejection", "rejection_baseline",
-    "monitoring",
+    "monitoring", "preset_command",
 )
 
 
@@ -2987,7 +3226,11 @@ def list_devices(uid: int = Depends(current_user)):
                 "id": r["id"],
                 "name": r["name"],
                 "active_preset": r["active_preset"],
-                "desired_preset": r["desired_preset"],
+                # None once the request timed out: it is never delivered again
+                # (the device's next poll withdraws it, see _converge_preset_command).
+                "desired_preset": _visible_desired_preset(r, now),
+                # The last named-mode request and its outcome (additive, see _preset_command).
+                "preset_command": _preset_command(r, now),
                 "monitoring": _monitoring_payload(r["monitoring"]),
                 "online": bool(r["last_seen"] and now - r["last_seen"] < 30),
                 "last_seen": r["last_seen"],
@@ -3303,6 +3546,12 @@ def set_preset(device_id: int, body: PresetBody, uid: int = Depends(current_user
       rules_version  the fingerprint the device will report once it has them
                      ("" when no custom rules are active)
       unsupported    rules from this request that will NOT run, with why
+      preset_command (named modes only, additive) this request's lifecycle
+                     record: id, outcome "pending", requested_at, timeout_s
+                     (see _preset_command; GET /v1/devices carries its outcome)
+    A settings value equal to the mode's default is left out of the stored
+    name; a name still longer than MAX_PRESET_COMMAND_LEN is refused (400
+    preset_too_long) rather than stored and never applied.
     """
     with db() as conn:
         device = _owned_device(conn, device_id, uid)
@@ -3345,8 +3594,19 @@ def set_preset(device_id: int, body: PresetBody, uid: int = Depends(current_user
                             else parse_settings(normalized, presets))
             except PresetError as exc:
                 raise CodedError(400, "invalid_setting", exc.reason) from None
-            normalized = encode_settings(head, settings)
-            if settings and not _device_supports(device, "preset_settings"):
+            # Only the values that differ from what this mode and variant run
+            # anyway: the app sends its whole settings form, defaults included,
+            # and the full encoding grew past what a device accepts (driver
+            # safety: 154 characters against the uplink's 128, dropped silently
+            # and re-sent on every poll).
+            normalized = encode_settings_minimal(head, settings, presets)
+            if len(normalized) > MAX_PRESET_COMMAND_LEN:
+                raise CodedError(
+                    400, "preset_too_long",
+                    f"this mode with these settings is {len(normalized)} characters; a device accepts at most "
+                    f"{MAX_PRESET_COMMAND_LEN}. Leave more settings at their defaults.",
+                )
+            if SETTINGS_SEPARATOR in normalized and not _device_supports(device, "preset_settings"):
                 # Older firmware reads "mode@key=value" as an unknown variant and
                 # never converges; refuse instead of re-sending it for ever.
                 raise CodedError(409, "firmware_unsupported",
@@ -3393,12 +3653,29 @@ def set_preset(device_id: int, body: PresetBody, uid: int = Depends(current_user
         # Apply calls this with preset=""). Anything else is an explicit
         # request to leave custom monitoring in charge, whatever ai_rules
         # still says from a previous configuration.
+        # The request's lifecycle record (see _preset_command): a named mode gets
+        # a fresh one, which replaces the last. AI Custom is not a set_preset
+        # delivery (rules converge on their own version), so it only closes a
+        # named request still pending: that request will not be sent any more.
+        now = time.time()
+        previous_command = _loads_dict(device["preset_command"])
+        if normalized:
+            preset_command = _new_preset_command(normalized, now, device["monitoring"])
+        elif previous_command.get("outcome") == "pending":
+            preset_command = _resolved_preset_command(previous_command, "superseded", now, "ai_custom",
+                                                      "AI Custom was activated instead")
+        else:
+            preset_command = previous_command or None
         conn.execute(
             "UPDATE devices SET desired_preset = ?, custom_monitoring_wanted = ?, preset_rejection = NULL,"
-            " rejection_baseline = ? WHERE id = ?",
+            " rejection_baseline = ?, preset_command = ? WHERE id = ?",
             (normalized, 1 if normalized == "" or keep_rules else 0, _baseline_with(device, "preset"),
-             device_id),
+             json.dumps(preset_command) if preset_command else None, device_id),
         )
+        command_view = None
+        if normalized:
+            command_view = _preset_command(
+                conn.execute("SELECT * FROM devices WHERE id = ?", (device_id,)).fetchone(), now)
 
         if normalized != "":
             # A named mode never promotes or discards the draft (the
@@ -3409,7 +3686,7 @@ def set_preset(device_id: int, body: PresetBody, uid: int = Depends(current_user
             if not keep_rules:
                 return {
                     "ok": True, "desired_preset": normalized, "rules_active": 0,
-                    "rules_version": "", "unsupported": unsupported,
+                    "rules_version": "", "unsupported": unsupported, "preset_command": command_view,
                 }
             # The rules already running beside the mode stay: a new activation
             # re-delivers them with the switch, because a device that switches
@@ -3425,7 +3702,7 @@ def set_preset(device_id: int, body: PresetBody, uid: int = Depends(current_user
                 "ok": True, "desired_preset": normalized,
                 "rules_active": len(_rules_payload(kept["ai_rules"])),
                 "rules_version": _rules_version(kept["ai_rules"], kept["ai_rules_activation"] or 0),
-                "unsupported": unsupported,
+                "unsupported": unsupported, "preset_command": command_view,
             }
 
         # AI Custom. This is the ONLY act of acceptance anywhere in the flow,
@@ -3490,6 +3767,39 @@ def set_preset(device_id: int, body: PresetBody, uid: int = Depends(current_user
         "rules_version": _rules_version(row["ai_rules"], row["ai_rules_activation"] or 0),
         "unsupported": rejected,
     }
+
+
+@app.delete("/v1/devices/{device_id}/preset/pending")
+def withdraw_pending_preset(device_id: int, command_id: Optional[str] = None,
+                            uid: int = Depends(current_user)):
+    """Withdraw the named mode still waiting to be delivered (outcome `superseded`).
+
+    For the app after it switched mode on the LAN: without this the cloud kept
+    re-sending its older request and the device flipped back on the next poll.
+    `command_id` (optional) withdraws only that request; a newer one (another
+    phone) answers 409 preset_command_mismatch and stays. Nothing pending is
+    not an error: {ok, withdrawn: false}. AI Custom is not a pending delivery and
+    is never touched here.
+    Response: {ok, withdrawn, preset_command}.
+    """
+    with db() as conn:
+        device = _owned_device(conn, device_id, uid)
+        now = time.time()
+        record = _loads_dict(device["preset_command"])
+        desired = device["desired_preset"]
+        if command_id is not None and record.get("id") != command_id[:64]:
+            raise CodedError(409, "preset_command_mismatch",
+                             "a newer mode request replaced that one; it was not withdrawn")
+        withdrawn = False
+        if desired:
+            if record.get("target") == desired and record.get("outcome") == "pending":
+                record = _resolved_preset_command(record, "superseded", now, "withdrawn", "withdrawn by the app")
+            withdrawn = conn.execute(
+                "UPDATE devices SET desired_preset = NULL, preset_command = ? WHERE id = ? AND desired_preset = ?",
+                (json.dumps(record) if record else None, device_id, desired),
+            ).rowcount > 0
+        row = conn.execute("SELECT * FROM devices WHERE id = ?", (device_id,)).fetchone()
+    return {"ok": True, "withdrawn": withdrawn, "preset_command": _preset_command(row, now)}
 
 
 # ------------------------------------------------------------------------- zones
@@ -3808,6 +4118,8 @@ def device_presets(device_id: int, uid: int = Depends(current_user)):
         "active_variant": variant if active else None,
         "stale": status["stale"],
         "presets": entries,
+        # The last named-mode request and its outcome (additive, see _preset_command).
+        "preset_command": _preset_command(row, now),
     }
 
 
@@ -5407,7 +5719,7 @@ def ingest(body: IngestBody, background_tasks: BackgroundTasks, request: Request
                 continue
         row = conn.execute(
             "SELECT desired_preset, ai_rules, zones, custom_monitoring_wanted, ai_rules_activation,"
-            " desired_protection, desired_nodes, rejection_baseline, monitoring, camera_mode"
+            " desired_protection, desired_nodes, rejection_baseline, monitoring, camera_mode, preset_command"
             " FROM devices WHERE id = ?",
             (device["id"],),
         ).fetchone()
@@ -5457,6 +5769,8 @@ def ingest(body: IngestBody, background_tasks: BackgroundTasks, request: Request
         # unfulfilled re-sent the mode every poll, and each re-send made the
         # device exit (and drop) the rules kept beside it. Rules no longer
         # wanted still have to be exited, so that case is unchanged.
+        #: (request, outcome, code, reason) when a check below ends the stored request.
+        preset_resolution: Optional[tuple] = None
         device_reports_custom_active = bool((body.monitoring or {}).get("active")) and not (
             (body.monitoring or {}).get("mode") == "standard_plus_custom" and custom_monitoring_wanted
         )
@@ -5489,10 +5803,11 @@ def ingest(body: IngestBody, background_tasks: BackgroundTasks, request: Request
             # the WHERE to the value just read makes the clear a no-op
             # instead whenever that's happened, leaving the fresh command
             # alone.
-            conn.execute(
+            if conn.execute(
                 "UPDATE devices SET desired_preset = NULL WHERE id = ? AND desired_preset = ?",
                 (device["id"], desired),
-            )
+            ).rowcount:
+                preset_resolution = (desired, "confirmed", None, None)
             desired = None
         # The DEVICE refused the mode (M7): an unknown name, a module that would
         # not build, a role it enforces itself. It keeps running its previous
@@ -5507,16 +5822,19 @@ def ingest(body: IngestBody, background_tasks: BackgroundTasks, request: Request
             if desired else None
         )
         if device_refusal and same_preset(device_refusal["subject"], desired):
-            conn.execute(
+            refused_code = device_refusal["code"] or "device_refused"
+            refused_reason = "; ".join(device_refusal["reasons"]) or "the device refused this mode"
+            if conn.execute(
                 "UPDATE devices SET desired_preset = NULL, preset_rejection = ?"
                 " WHERE id = ? AND desired_preset = ?",
                 (json.dumps({
                     "preset": desired,
-                    "code": device_refusal["code"] or "device_refused",
-                    "reason": "; ".join(device_refusal["reasons"]) or "the device refused this mode",
+                    "code": refused_code,
+                    "reason": refused_reason,
                     "at": now,
                 }), device["id"], desired),
-            )
+            ).rowcount:
+                preset_resolution = (desired, "refused", refused_code, refused_reason)
             desired = None
         # The row as THIS request left it: the report that carries the role may
         # be this very one, and `device` was read before it was stored.
@@ -5530,13 +5848,18 @@ def ingest(body: IngestBody, background_tasks: BackgroundTasks, request: Request
             # refused on every poll, for ever (M0.1 review). Drop it, and record
             # why: the app shows status.preset_rejection rather than a switch
             # that silently vanished.
-            conn.execute(
+            if conn.execute(
                 "UPDATE devices SET desired_preset = NULL, preset_rejection = ?"
                 " WHERE id = ? AND desired_preset = ?",
                 (json.dumps({"preset": desired, "code": "role_forbids_preset", "reason": refusal,
                              "at": now}), device["id"], desired),
-            )
+            ).rowcount:
+                preset_resolution = (desired, "refused", "role_forbids_preset", refusal)
             desired = None
+        # The request's lifecycle (see _preset_command): latch what the checks
+        # above decided, then supersede, refuse or time out what is still pending.
+        desired = _converge_preset_command(conn, device["id"], row, desired, preset_resolution,
+                                           body.monitoring, now)
 
         # Companion nodes (M7): converge on what THIS report says the device runs.
         desired_nodes = _loads_dict(row["desired_nodes"])
