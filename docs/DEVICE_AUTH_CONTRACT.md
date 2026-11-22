@@ -125,10 +125,22 @@ sig = HMAC(command-mac, "sd-auth-v1\ncommand\nkid\ndev\ntypes(comma)\nbody_sha25
 
 Rotation is an operator procedure. **No key has been rotated by this work.**
 
-1. `python cloud/manage.py rotate-key <device id>` issues a new key. The old
-   key moves to `previous_device_key`; it is still accepted for **signed**
-   requests, and the backend signs replies with whichever key the request used.
-   A second rotation is refused while one is open.
+1. `python cloud/manage.py rotate-key <device id> [--key-file PATH]` issues a
+   new key. The old key moves to `previous_device_key`; it is still accepted
+   for **signed** requests, and the backend signs replies with whichever key
+   the request used. A second rotation is refused while one is open.
+   * The new key is **never printed** (WP14). It is written to a new file with
+     mode 0600 (default `<database dir>/keys/device-<id>-<kid>.key`, directory
+     0700 when created). An existing file is never overwritten, and if the
+     file cannot be written nothing is rotated. Only the path and kid are
+     shown. Copy the key to the device, then delete the file.
+   * Rotation is **refused while the device last authenticated with a bearer
+     key** (`list-devices` shows `auth=bearer`), because the previous key is
+     signed-only and the device would be locked out. Move the device to
+     `cloud.command_auth: required` first and wait for `auth=signed`.
+     `--force` overrides this. A revoked device is exempt: re-instatement
+     keeps no previous key. The full order is in
+     `docs/RUNBOOK_SIGNING_MIGRATION.md`.
 2. On the device, set `cloud.device_key: <new>` and
    `cloud.previous_device_key: <old>`, or rewrite the key file
    (`docs/CREDENTIAL_STORAGE.md`). Then restart.
@@ -162,15 +174,18 @@ Rotation is an operator procedure. **No key has been rotated by this work.**
   one per device per reason per minute.
 
 Legacy bearer auth (`off`/`permissive` devices) uses only the current key, so
-for such a device steps 1–2 must be done together.
+for such a device steps 1–2 must be done together. That is why `rotate-key`
+refuses a bearer device unless `--force` is given.
 
 **Recovery:**
 * **Device lost its key file:** the device runs standalone and the uplink is
   off with a reason. Restore `<file>.bak`
   (`scripts/migrate_device_key.py --restore-backup`) or re-issue with
   `rotate-key`. Re-issuing needs the device's owner or physical access.
-* **Key suspected leaked:** `rotate-key`, update the device, then
-  `revoke-previous-key` right away.
+* **Key suspected leaked:** move the device to `required` first (so the new
+  key never travels), then `rotate-key`, update the device, then
+  `revoke-previous-key` right away. A key that has been sent as an
+  `X-Device-Key` bearer over plain HTTP counts as leaked.
 * **Device clock wildly wrong:** self-heals through `clock_skew` (§5).
 
 ## 7. Modes, defaults and compatibility
@@ -224,10 +239,13 @@ an active man-in-the-middle, who can strip the envelope.
 **Migration order:**
 1. Deploy the backend (default `permissive`).
 2. Move devices to `required` one at a time. Rotate each device's key when it
-   moves, because its old key has travelled as a bearer in the past.
+   moves, because its old key has travelled as a bearer in the past. Rotate
+   only after the backend has seen the device sign.
 3. Set the backend to `required`.
 
-Rollback is the reverse; each step is a config value.
+Rollback is the reverse; each step is a config value. The step-by-step
+procedure, with the signal to check and the rollback for each step, is
+`docs/RUNBOOK_SIGNING_MIGRATION.md`.
 
 ## 8. Refusal codes
 
@@ -266,8 +284,21 @@ ever logged, printed, put in an exception message or shown in a repr.
   strip the envelope. Setting that device's own `cloud.command_auth: required`
   closes this. The backend's per-device `required` (§7) then also stops its
   bearer key from being accepted, one device at a time.
-* The iOS app does not take part in this contract. App → backend stays JWT
-  over HTTPS.
+* The iOS app does not take part in this contract. App → backend is JWT.
+  **The target is HTTPS, but the home deployment today is plain HTTP**: the
+  backend's uvicorn listener on `0.0.0.0:8787` has no `--ssl-*` arguments,
+  and the app's ATS config allows arbitrary loads (`ios/project.yml`). On
+  that LAN the login password and the JWT travel in cleartext (audit A7-4).
+  The TLS plan is in `docs/RUNBOOK_SIGNING_MIGRATION.md` §TLS.
+* Device → backend is also plain HTTP in the home deployment. Without TLS,
+  `required` keeps the key off the wire and makes commands tamper-evident,
+  but the request bodies and command contents are still readable on the
+  path. `core/uplink.py` already supports pinning a self-signed backend
+  certificate through `cloud.ca_cert_path`.
+* The Pi dashboard's legacy shared token (`dashboard.token`) is outside this
+  contract. It never expires and authorizes every local write (audit A7-5).
+  The plan to restrict it to reads and enrolment, then rotate it, is in the
+  runbook.
 * `/v1/ingest` is the only device endpoint. Any new device endpoint must use
   the same `current_device` dependency.
 * Not validated on a Pi, a deployed backend or real NTP-less boot conditions.
