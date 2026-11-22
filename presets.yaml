@@ -103,6 +103,18 @@ presets:
     # EXPERIMENTAL OBSERVATIONS -- logged (severity "log", `experimental: true` in the
     # app), in no tone above, never pushed. Only alerts.experimental_alerts_audible:
     # true (an explicit owner opt-in in config.yaml) makes them audible again.
+    #
+    # The event types that reach the AlertManager in this mode. This is the ONE
+    # place the driver alert set is written down: main.ALERT_EVENT_TYPES_PI is
+    # derived from it (it used to be a hand-kept copy in main.py, and this
+    # preset declared none). Loud and soft tones are decided by config.yaml's
+    # alerts.loud_types / soft_types, not here. The three experimental families
+    # stay listed so the owner opt-in above keeps working; AlertManager.permits
+    # refuses them without it. `fall` is not listed: driver_attention never
+    # emits it (elderly_monitoring owns falls).
+    alert_types: [drowsiness, distraction, eyes_down, eyes_up, phone_use, attention_lost,
+                  fatigue_warning, frequent_glancing,
+                  elevated_risk, high_risk, erratic_hand_movement]
     settings:
       - { key: drowsy_seconds, title: Eyes-closed time before alert, type: number, default: 2.0, min: 1.0, max: 3.0, step: 0.1, unit: s }
       - { key: distraction_seconds, title: Looking-away time before alert, type: number, default: 3.0, min: 1.0, max: 5.0, step: 0.1, unit: s }

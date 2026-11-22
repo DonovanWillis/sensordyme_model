@@ -28,6 +28,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
@@ -89,8 +90,21 @@ def _unreachable_alert_types(config: dict) -> list[str]:
         f"{preset_name}:{event_type}"
         for preset_name, preset in load_presets().items()
         for event_type in preset.get("alert_types", [])
-        if event_type not in loud
+        if event_type not in loud and not _deliberately_not_pushed(event_type)
     ]
+
+
+def _deliberately_not_pushed(event_type: str) -> bool:
+    """A preset alert type that is NOT meant to push: one the repo's config.yaml
+    lists only as soft (Driver Safety's rolling-window chimes), or an
+    experimental observation (gated by AlertManager.permits). Driver Safety's
+    alert_types lists both kinds since it became the single source of
+    main.ALERT_EVENT_TYPES_PI; everything else a preset declares must be loud."""
+    from core.behavior.experimental import is_experimental
+
+    repo_alerts = load_config(REPO_ROOT / "config.yaml")["alerts"]
+    soft_only = set(repo_alerts.get("soft_types", [])) - set(repo_alerts["loud_types"])
+    return event_type in soft_only or is_experimental(event_type)
 
 
 @pytest.fixture()
@@ -156,12 +170,15 @@ def test_every_preset_alert_type_is_covered_by_a_list_migration():
         member for dotted, member, _why in LIST_MIGRATIONS if dotted == "alerts.loud_types"
     }
     repo_loud = set(load_config(REPO_ROOT / "config.yaml")["alerts"]["loud_types"])
+    # Loud in the oldest field config already: no migration is needed to reach a device.
+    field_loud = set(yaml.safe_load(DEPLOYED_CONFIG_28E276E)["alerts"]["loud_types"])
 
     uncovered = sorted(
         f"{preset_name}:{event_type}"
         for preset_name, preset in load_presets().items()
         for event_type in preset.get("alert_types", [])
-        if event_type not in migrated_members
+        if event_type not in migrated_members and event_type not in field_loud
+        and not _deliberately_not_pushed(event_type)
     )
     assert not uncovered, (
         "these preset alert types are loud in the repo but have no LIST_MIGRATIONS "
@@ -177,7 +194,8 @@ def test_every_preset_alert_type_is_covered_by_a_list_migration():
 
 def test_a_migrated_deployed_config_is_as_loud_as_a_fresh_checkout(deployed_config):
     """The invariant above only covers presets that declare `alert_types`.
-    Driver Safety declares none -- it alerts on main.ALERT_EVENT_TYPES_PI -- so
+    Driver Safety declared none at the time -- it alerted on a hand-kept
+    main.ALERT_EVENT_TYPES_PI, now derived from its alert_types -- so
     `distraction` and `eyes_up`, made loud in the repo after this config
     shipped, stayed soft (no push) on every deployed unit while the preset
     check passed. Stated over the whole list instead: a unit migrated forward

@@ -31,6 +31,7 @@ from core.alerts import (
 )
 from modules import available_modules, get_module_class
 
+
 # Event types that reach the AlertManager at all, per profile. Anything else (e.g.
 # "occupancy_change", "phone_detected") is still written to the CSV log but never alerts.
 #
@@ -39,20 +40,20 @@ from modules import available_modules, get_module_class
 # event-type string means different things to each profile's alert policy, so a shared
 # set would silently change the pi profile's behavior the moment mac_max's types were
 # added to it. Keeping them separate is what makes mac_max provably additive.
-ALERT_EVENT_TYPES_PI = {
-    "drowsiness",
-    "distraction",
-    "fall",
-    "fatigue_warning",
-    "frequent_glancing",
-    "eyes_down",
-    "eyes_up",
-    "phone_use",
-    "attention_lost",
-    "elevated_risk",
-    "high_risk",
-    "erratic_hand_movement",
-}
+#
+# The pi profile's set is NOT written here: it is Driver Safety's `alert_types` in
+# presets.yaml (the single source of truth), read once at import. driver_attention is
+# the pi profile's default module and has no entry in ALERT_EVENT_TYPES_BY_MODULE, so
+# this is what it alerts on whenever no preset is in force. The name stays because
+# callers and tests import it. tests/test_catalog_single_source.py pins it non-empty.
+def _preset_alert_types(preset_name: str) -> set:
+    from core.presets import load_presets as _load_presets
+
+    preset = _load_presets().get(preset_name) or {}
+    return {str(t) for t in (preset.get("alert_types") or ())}
+
+
+ALERT_EVENT_TYPES_PI = _preset_alert_types("driver_safety")
 # openpilot's own alert names (modules/driver_attention_openpilot.py): the orange
 # "prompt" tier chimes (soft), the red terminal tier is continuous (loud); the green
 # "pre" tier is display-only, exactly like the comma device.

@@ -81,15 +81,24 @@ def test_every_presets_alert_types_can_actually_notify():
     "loud", or it is structurally unable to ever produce a phone notification,
     silently, regardless of how real or repeated the underlying detection is.
     """
+    from core.behavior.experimental import is_experimental
     from main import load_presets
 
     config = load_config(REPO_ROOT / "config.yaml")
     loud = set(config["alerts"]["loud_types"])
+    # Deliberately not a push: a type the repo config lists ONLY as soft (Driver
+    # Safety's rolling-window notices chime, by design), or an experimental
+    # observation (AlertManager.permits blocks it without the owner opt-in).
+    # Driver Safety lists both kinds since its alert_types became the single
+    # source of main.ALERT_EVENT_TYPES_PI; every other type must be loud.
+    deliberate = {t for t in config["alerts"].get("soft_types", []) if t not in loud}
     presets = load_presets()
 
     unreachable = []
     for preset_name, preset in presets.items():
         for event_type in preset.get("alert_types", []):
+            if event_type in deliberate or is_experimental(event_type):
+                continue
             # Reproduces services/runtime.py's exact severity formula. Every
             # type here is (by construction, from alert_types) a member of
             # alert_event_types, so the formula's third disjunct is always
