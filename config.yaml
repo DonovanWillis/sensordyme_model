@@ -284,6 +284,11 @@ logging:
 
 alerts:
   sinks: [console, sound, gpio_buzzer] # gpio_buzzer drives the piezo on the Pi device; skipped with a notice on Mac
+  # `sound` probes /proc/asound/cards at start-up: with only HDMI cards (a Pi 5 has no
+  # analog out) or none, it is reported "not fitted" instead of failing at the first alert,
+  # and does not by itself degrade monitoring. console and gpio_buzzer always stay; with no
+  # audible output ready at all, monitoring is still DEGRADED. Plug in a USB/I2S speaker and
+  # restart the service to enable it.
   # Evidence snapshots (PRIVACY: opt-in, and the ONLY exception to "frames are
   # never written to disk"): when true, one annotated JPEG is saved locally per
   # loud alert, bounded to evidence_max_files, never uploaded anywhere.

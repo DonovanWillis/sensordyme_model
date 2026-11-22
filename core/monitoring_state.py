@@ -26,6 +26,16 @@ Capabilities share the vocabulary of core/capabilities.py (`kind`): "objects",
 that makes sound). A capability is AVAILABLE, IMPAIRED (with a reason), or
 STARTING (not yet initialised; never a failure on its own).
 
+"audible_alert" is AVAILABLE when an audible output is ready, but it also
+carries `verified` (WP7): False while every ready audible output has
+physically_verified=False -- the pin or PCM was driven, nobody confirmed a
+sound. That is reported, never a degradation (no output can be verified today).
+
+An alert output that is NOT FITTED (e.g. a `sound` sink on a Pi whose only ALSA
+cards are HDMI) is reported by name and reason but is not on its own a
+degradation: the hardware is absent, not failing. It still counts honestly:
+if no audible output is ready at all, the state is DEGRADED for that.
+
 Nothing here measures accuracy or confidence. "Available" means the component
 is producing results now, not that the results are right.
 """
@@ -64,6 +74,12 @@ class Capability:
 
     state: str = AVAILABLE
     reason: Optional[str] = None
+    #: Only for outputs (audible_alert): False when what makes it available was
+    #: never physically verified. None = not applicable (kept off the wire).
+    verified: Optional[bool] = None
+    #: Why `verified` is False. Kept separate from `reason`, which consumers read
+    #: as "why it is not available".
+    note: Optional[str] = None
 
     @property
     def available(self) -> bool:
@@ -78,7 +94,12 @@ class Capability:
         return self.state == PAUSED
 
     def to_dict(self) -> dict:
-        return {"state": self.state, "reason": self.reason}
+        out: dict = {"state": self.state, "reason": self.reason}
+        if self.verified is not None:
+            out["verified"] = self.verified
+        if self.note:
+            out["note"] = self.note
+        return out
 
 
 @dataclass(frozen=True)
@@ -130,12 +151,17 @@ class Actuator:
     commands_ok: int = 0
     commands_failed: int = 0
     physically_verified: bool = False
+    #: False when the hardware is not there at all (probed at start-up, e.g. no
+    #: non-HDMI ALSA card for `sound`). Such an output is never ready, but its
+    #: absence alone does not degrade monitoring; see evaluate().
+    fitted: bool = True
 
     def to_dict(self) -> dict:
         return {
             "name": self.name, "kind": self.kind, "audible": self.audible, "ready": self.ready,
             "detail": self.detail, "commands_ok": self.commands_ok,
             "commands_failed": self.commands_failed, "physically_verified": self.physically_verified,
+            "fitted": self.fitted,
         }
 
 
@@ -155,8 +181,14 @@ def actuator_capabilities(actuators: Iterable[Actuator]) -> dict[str, Capability
         "alert_output": Capability() if ready else Capability(
             IMPAIRED, "no alert output is ready" if actuators else "no alert output is configured"),
     }
-    if any(a.audible and a.ready for a in actuators):
-        out["audible_alert"] = Capability()
+    ready_audible = [a for a in actuators if a.audible and a.ready]
+    if ready_audible:
+        if any(a.physically_verified for a in ready_audible):
+            out["audible_alert"] = Capability(verified=True)
+        else:
+            names = ", ".join(a.name for a in ready_audible)
+            out["audible_alert"] = Capability(
+                verified=False, note=f"unverified: {names} commanded without physical feedback")
     else:
         audible = [a for a in actuators if a.audible]
         detail = "; ".join(f"{a.name}: {a.detail}" for a in audible if a.detail)
@@ -235,7 +267,12 @@ def evaluate(
                           policy_health, caps)
 
     reasons = [f"{p.name}: {r}" for p in policy_health for r in p.reasons]
-    reasons += [f"alert output {a.name} unavailable: {a.detail}" for a in actuators if not a.ready]
+    reasons += [f"alert output {a.name} unavailable: {a.detail}" for a in actuators
+                if not a.ready and a.fitted]
+    # A missing (not fitted) output is not a fault, but it must not hide the
+    # loss of sound: with nothing audible ready, say so.
+    if any(a.audible and not a.fitted for a in actuators) and caps["audible_alert"].impaired:
+        reasons.append(f"audible_alert: {caps['audible_alert'].reason}")
     reasons += [f"device: {c}" for c in conditions if c]
     if reasons:
         return Evaluation(MonitoringState.DEGRADED, tuple(reasons), policy_health, caps)
@@ -289,6 +326,7 @@ class MonitoringReport:
             "available": sorted(n for n, c in caps.items() if c.available),
             "impaired": sorted(n for n, c in caps.items() if c.impaired),
             "paused": sorted(n for n, c in caps.items() if c.paused),
+            "unverified": sorted(n for n, c in caps.items() if c.available and c.verified is False),
             "policies": [p.to_dict() for p in self.policies],
             "actuators": [a.to_dict() for a in self.actuators],
             "last_frame_age_s": self.last_frame_age_s,

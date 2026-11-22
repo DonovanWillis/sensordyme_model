@@ -66,6 +66,7 @@ config list, preset, variant, migration or reset can make one sound.
 
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 import sys
@@ -339,6 +340,51 @@ class ConsoleSink:
               f"(confidence={confidence})")
 
 
+#: Where Linux lists its ALSA sound cards.
+ALSA_CARDS_PATH = "/proc/asound/cards"
+#: A card line of /proc/asound/cards: ` 0 [vc4hdmi0       ]: vc4-hdmi - vc4-hdmi-0`.
+_ALSA_CARD_LINE = re.compile(r"^\s*(\d+)\s+\[([^\]]*)\]:\s*(.*)$")
+
+
+def alsa_cards(text: str) -> list[tuple[str, str]]:
+    """(id, description) of every card in a /proc/asound/cards listing."""
+    cards = []
+    for line in text.splitlines():
+        m = _ALSA_CARD_LINE.match(line)
+        if m:
+            cards.append((m.group(2).strip(), m.group(3).strip()))
+    return cards
+
+
+def probe_sound_output(cards_text: Optional[str]) -> tuple[Optional[bool], str]:
+    """Is a usable (non-HDMI) ALSA card fitted? (fitted, why).
+
+    fitted is None when the listing could not be read: nothing is claimed, and
+    the playback result decides readiness as before. HDMI cards do not count: a
+    Pi 5 has no analog output, and vc4-hdmi refuses to open with no sink
+    attached (aplay "Unknown error 524"), so an HDMI-only device has no speaker.
+    """
+    if cards_text is None:
+        return None, "ALSA card list unreadable; readiness follows playback results"
+    cards = alsa_cards(cards_text)
+    usable = [(cid, desc) for cid, desc in cards if "hdmi" not in f"{cid} {desc}".lower()]
+    if usable:
+        cid, desc = usable[0]
+        return True, f"ALSA card {cid} ({desc[:60]})"
+    if cards:
+        names = ", ".join(cid for cid, _ in cards)
+        return False, f"only HDMI audio ({names}); no speaker (USB/I2S) is fitted"
+    return False, "no ALSA sound card; no speaker is fitted"
+
+
+def _read_alsa_cards(path: str) -> Optional[str]:
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            return fh.read()
+    except OSError:
+        return None
+
+
 class SoundSink:
     """Plays an audible tone: short chime for SOFT, longer tone for CONTINUOUS.
 
@@ -349,8 +395,14 @@ class SoundSink:
     name, kind, audible = "sound", "speaker", True
     reports_completion = True
 
-    def __init__(self) -> None:
-        """Detect the best available playback backend."""
+    def __init__(self, *, cards_text: Optional[str] = None, probe: bool = True) -> None:
+        """Detect the best available playback backend, and (Linux) whether a
+        non-HDMI sound card is fitted at all (WP7).
+
+        The probe runs once, at start-up: a speaker plugged in later is found
+        on the next service start. `cards_text` replaces reading
+        ALSA_CARDS_PATH (tests); `probe=False` skips the probe entirely.
+        """
         try:
             import simpleaudio  # type: ignore[import-not-found]
 
@@ -359,12 +411,27 @@ class SoundSink:
             self._simpleaudio = None
         self._player = _PatternPlayer(self._play_tone_safe)
         self._last_error: Optional[str] = None
+        self._fitted: Optional[bool] = None
+        self._fitted_detail = "not probed"
+        if probe and (cards_text is not None or sys.platform.startswith("linux")):
+            text = cards_text if cards_text is not None else _read_alsa_cards(ALSA_CARDS_PATH)
+            self._fitted, self._fitted_detail = probe_sound_output(text)
+            if self._fitted is False:
+                log.warning("sound alert output not fitted: %s (console and other sinks still alert)",
+                            self._fitted_detail)
+
+    @property
+    def fitted(self) -> bool:
+        """False only when the probe found no usable card; unknown counts as fitted."""
+        return self._fitted is not False
 
     def readiness(self) -> tuple[bool, str]:
         """Software-level only: a backend exists and the last playback did not fail.
         Nothing here can tell whether a speaker is connected or audible."""
         if sys.platform == "darwin":
             return False, "audio output is disabled on macOS (dev machine)"
+        if not self.fitted:
+            return False, f"not fitted: {self._fitted_detail}"
         if self._simpleaudio is None and not (sys.platform.startswith("linux") and shutil.which("aplay")):
             return False, "no audio backend (simpleaudio or aplay) is available"
         if self._last_error is not None:
@@ -376,6 +443,9 @@ class SoundSink:
         """Render the pattern as tone bursts on the sound device (never on macOS; see emit)."""
         if sys.platform == "darwin":
             _safe_report(report, "skipped", "audio output is disabled on macOS (dev machine)")
+            return
+        if not self.fitted:
+            _safe_report(report, "skipped", f"not fitted: {self._fitted_detail}")
             return
         self._player.play(pattern, category, report)
 
@@ -392,7 +462,7 @@ class SoundSink:
         # simpleaudio can segfault on macOS during native audio cleanup.
         # SensorDyme runs audio alerts through the Pi buzzer in production;
         # on Mac/dev mode, skip audio entirely so the backend stays stable.
-        if sys.platform == "darwin":
+        if sys.platform == "darwin" or not self.fitted:
             return
         duration_s = 0.15 if level == AlertLevel.SOFT else 0.6
         threading.Thread(target=self._play_tone_safe, args=(duration_s,), daemon=True).start()
@@ -1145,13 +1215,14 @@ class AlertManager:
         for sink in self._sinks:
             readiness: Any = getattr(sink, "readiness", lambda: (True, ""))
             ok, detail = readiness()
+            fitted = bool(getattr(sink, "fitted", True))
             results = self._sink_results.get(id(sink), _SinkResults())
-            if results.consecutive_failures:
+            if results.consecutive_failures and fitted:
                 ok, detail = False, f"last alert command failed: {results.last_error}"
             out.append(Actuator(
                 name=str(getattr(sink, "name", type(sink).__name__)), kind=str(getattr(sink, "kind", "custom")),
-                audible=bool(getattr(sink, "audible", False)), ready=ok, detail=detail,
-                commands_ok=results.ok, commands_failed=results.failed,
+                audible=bool(getattr(sink, "audible", False)), ready=ok and fitted, detail=detail,
+                commands_ok=results.ok, commands_failed=results.failed, fitted=fitted,
             ))
         return out
 
