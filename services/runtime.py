@@ -234,6 +234,9 @@ class DeviceRuntime:
     role = roles.ROLES[roles.DEFAULT_ROLE]
     _stopped: Optional[dict] = None
     _last_rejection: Optional[dict] = None
+    #: The last mode switch and how far it got (monitoring.preset_switch); see
+    #: _begin_preset_switch. None until the first switch this process makes.
+    _preset_switch: Optional[dict] = None
     _custom_rules_rejected = False
     # M0.2 monitoring-state defaults (see _evaluate_monitoring).
     _heartbeat = 0.0
@@ -1385,7 +1388,9 @@ class DeviceRuntime:
     def _accelerator_health(self) -> tuple[bool, str]:
         """Accelerator health, scoped to whether this mode actually uses it."""
         if not self._module_uses_a_detector():
-            return True, f"not used by this mode ({self.module_name}) — {accel.status()[1]}"
+            # accel.status() says "Hailo in use ..." for a configured HAT, which
+            # contradicted "not used by this mode" in the same sentence.
+            return accel.mode_status(False, self.module_name)
         if self._detection_degraded is not None:
             return False, f"object detection unavailable — {self._detection_degraded}"
         return accel.live_status()
@@ -2545,7 +2550,8 @@ class DeviceRuntime:
             actuators=tuple(self.alert_manager.actuators()) if hasattr(self.alert_manager, "actuators") else (),
             last_frame_age_s=frame_age,
             last_inference_age_s=None if processed is None else round(processed, 2),
-            model={"detector": identity.get("detector"), "status": accel.live_status()[1]},
+            # Mode-aware: a Pose-only mode never reads "Hailo NPU idle" or "in use".
+            model={"detector": identity.get("detector"), "status": self._accelerator_health()[1]},
             versions={"software": _VERSION, "model": self._model_version()},
             perception=self.perception_report(evaluation.capabilities),
         )
@@ -2624,6 +2630,10 @@ class DeviceRuntime:
             "protection": self.protection_state(),
             "mode": self.mode.value,
             "last_rejection": self._last_rejection,
+            # Additive (WP3): the last mode switch, its state and who asked for
+            # it, so the backend can tell a switch chosen on the device from its
+            # own pending request (cloud/app.py _converge_preset_command).
+            "preset_switch": self.preset_switch_report(),
             # What this software understands beyond older firmware (preset
             # settings, dwell rules): the backend sends those only to a device
             # that reports them (core/presets.py DEVICE_POLICY_FEATURES).
@@ -2745,10 +2755,113 @@ class DeviceRuntime:
             self._publish_monitoring()
         log.info("[MONITORING] custom monitoring exited: explicit mode switch")
 
-    def _switch_preset(self, name: str) -> None:
-        """Hot-swap the running module to a preset (optionally "preset:variant")."""
-        with self._module_swap():
-            self._switch_preset_now(name)
+    def _switch_preset(self, name: str, source: str = "cloud") -> None:
+        """Hot-swap the running module to a preset (optionally "preset:variant").
+
+        `source` is who asked: "cloud" (the backend, via the uplink), "local"
+        (the app over the LAN) or "dashboard" (the device's own web page). It is
+        reported in monitoring.preset_switch with the switch's state, so the
+        backend can withdraw a pending request a person overrode on the device
+        instead of re-sending it and flipping the device back (A1-3 / A7-6).
+        """
+        from main import resolve_preset
+
+        target = resolve_preset(name, self.presets)
+        # "" (enter AI Custom) and a no-op request are not mode switches: they
+        # must not leave a stale "applying" behind or replace the last report.
+        tracked = target != "" and not (
+            target == getattr(self, "active_preset", None) and not self.monitoring.active)
+        if tracked:
+            self._begin_preset_switch(target, source)
+        before = self._last_rejection
+        try:
+            with self._module_swap():
+                self._switch_preset_now(name)
+        except Exception:
+            if tracked:
+                self._finish_preset_switch(target, "failed", "switch_error")
+            raise
+        if not tracked:
+            return
+        rejection = self._last_rejection
+        if rejection is not before and isinstance(rejection, dict) and rejection.get("kind") == "preset":
+            self._finish_preset_switch(target, "failed", rejection.get("code") or "switch_failed")
+        elif getattr(self, "_detection_degraded", None) is not None:
+            # The module is live but its detector is not: say so rather than
+            # "active". Not rolled back -- the degraded retry recovers it once
+            # the detector loads, and preset_switch_report() follows that.
+            self._finish_preset_switch(target, "degraded", "detector_unavailable")
+        else:
+            self._finish_preset_switch(target, "active", None)
+
+    _SWITCH_SOURCES = ("cloud", "local", "dashboard")
+
+    def _begin_preset_switch(self, target: str, source: str) -> None:
+        """Record (and publish) that a switch to `target` has started."""
+        self._preset_switch = {
+            "target": target,
+            "state": "applying",
+            "source": source if source in self._SWITCH_SOURCES else "cloud",
+            # Wall-clock, fixed for the life of this switch: with target and
+            # source it is the switch's identity on the backend, so applying ->
+            # active reads as the same switch, not a new one.
+            "switched_at": time.time(),
+            "code": None,
+        }
+        if getattr(self, "uplink", None) is not None:
+            # Best effort: an "applying" report lets the backend extend its
+            # acknowledgement window during a slow model load. Never fatal.
+            try:
+                self._publish_monitoring()
+            except Exception:  # reporting must not block the switch
+                log.exception("publishing the applying mode switch failed; continuing")
+
+    def _finish_preset_switch(self, target: str, state: str, code: Optional[str]) -> None:
+        current = self._preset_switch
+        if not isinstance(current, dict) or current.get("target") != target:
+            return
+        self._preset_switch = {**current, "state": state, "code": code}
+        if getattr(self, "uplink", None) is not None:
+            with suppress(Exception):
+                self._publish_monitoring()
+
+    def _refuse_uplink_preset(self, rejection: dict) -> None:
+        """A set_preset the uplink refused before the main loop saw it (WP2).
+
+        Recorded as last_rejection {kind: "preset"} with the uplink's code, and
+        as a failed preset_switch, so the backend stops re-sending a command
+        this device will never apply and the app can say why.
+        """
+        subject = rejection.get("subject")
+        subject = subject if isinstance(subject, str) else None
+        code = rejection.get("code") if isinstance(rejection.get("code"), str) else "malformed_command"
+        reason = rejection.get("reason")
+        reason = reason if isinstance(reason, str) and reason else "the preset command was malformed"
+        self._preset_switch = {
+            "target": subject or "", "state": "failed", "source": "cloud",
+            "switched_at": time.time(), "code": code,
+        }
+        self._record_rejection("preset", subject, [reason], code=code)
+        log.warning("[POLICY] preset command refused by the uplink: %s (%s)", reason, code)
+
+    def preset_switch_report(self) -> Optional[dict]:
+        """monitoring.preset_switch: {target, state, source, switched_at, code} or None.
+
+        A switch that landed is re-read against the detector now, so a mode
+        that went degraded later (or recovered) is not frozen at its first
+        verdict.
+        """
+        current = self._preset_switch
+        if not isinstance(current, dict):
+            return None
+        report = dict(current)
+        if report.get("state") in ("active", "degraded") and report.get("target") == getattr(
+                self, "active_preset", None):
+            if getattr(self, "_detection_degraded", None) is not None:
+                report.update(state="degraded", code="detector_unavailable")
+            else:
+                report.update(state="active", code=None)
+        return report
 
     def _switch_preset_now(self, name: str) -> None:
         # Translate superseded names first. A `set_preset` command can have been
@@ -2891,6 +3004,19 @@ class DeviceRuntime:
         # through to whatever the uplink has instead, discarding the actual
         # command.
         dashboard_pending = self.dashboard.pop_pending_preset() if self.dashboard else None
+        # Who asked, for monitoring.preset_switch.source. Anything arriving via
+        # the dashboard was chosen on the device's network ("local"); a
+        # dashboard that can tell its own web page from the app's signed call
+        # says so through pop_pending_preset_source().
+        source = "cloud"
+        if dashboard_pending is not None:
+            pop_source = getattr(self.dashboard, "pop_pending_preset_source", None)
+            reported = pop_source() if callable(pop_source) else None
+            source = reported if reported in ("local", "dashboard") else "local"
+        pop_refusal = getattr(self.uplink, "pop_pending_preset_rejection", None) if self.uplink else None
+        refusal = pop_refusal() if callable(pop_refusal) else None
+        if isinstance(refusal, dict):
+            self._refuse_uplink_preset(refusal)
         pending = dashboard_pending if dashboard_pending is not None else (
             self.uplink.pop_pending_preset() if self.uplink else None
         )
@@ -2918,7 +3044,7 @@ class DeviceRuntime:
         # real work left — exiting custom monitoring — that this equality
         # check would otherwise skip silently, with no error and no log line.
         if pending is not None and (pending != self.active_preset or self.monitoring.active):
-            self._switch_preset(pending)
+            self._switch_preset(pending, source=source)
 
         # A new AI-configured rule set from the app replaces the live one.
         # `None` means no news; `[]` means the user deleted their rules and

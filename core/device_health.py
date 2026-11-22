@@ -243,8 +243,13 @@ def _inference(heartbeat_age_s: Optional[float], module_name: str) -> Component:
     return Component(OK, f"analysing ({module_name})", metrics)
 
 
-def _accelerator() -> Component:
+def _accelerator(detector_required: bool = True, module_name: str = "") -> Component:
     """Reports the accelerator as in use only when inferences have completed.
+
+    For a mode that uses no object detector it reports "not used by this mode"
+    with the accelerator's readiness: the inference counter is process-wide, so
+    after a switch it still shows the previous mode's work ("running on the
+    Hailo-8" / "idle") for a mode that never touches the NPU.
 
     `accel.status()` answers "is the configured intent being met", which is a
     config question. It returns healthy for a CPU-only device by design. That is
@@ -263,6 +268,8 @@ def _accelerator() -> Component:
     if stats["age_s"] is not None:
         metrics["last_inference_s"] = stats["age_s"]
 
+    if not detector_required:
+        return Component(OK, accel.mode_status(False, module_name)[1], {**metrics, "used_by_mode": False})
     if stats["live"]:
         return Component(OK, "running on the Hailo-8 accelerator", metrics)
     if stats["count"] > 0:
@@ -270,8 +277,9 @@ def _accelerator() -> Component:
     if info.present and not healthy:
         return Component(WARNING, detail, metrics)
     # Present or not, nothing has run on it. CPU inference is a supported mode,
-    # so this is not a failure — but it must never read as "AI on the HAT".
-    return Component(OK if healthy else WARNING, f"running on CPU — {detail}", metrics)
+    # so this is not a failure — but it must never read as "AI on the HAT", so
+    # the wording is readiness(), not status()'s "Hailo in use".
+    return Component(OK if healthy else WARNING, f"running on CPU — {accel.readiness()}", metrics)
 
 
 def _network(wifi) -> Component:
@@ -349,7 +357,7 @@ def collect(
             f"nominal ({' and '.join(sticky_throttle)} occurred earlier this boot)"
         )
 
-    accelerator = _accelerator()
+    accelerator = _accelerator(detector_required, module_name)
     if detector_required and detector_unavailable:
         # M8: the accelerator branch above cannot see that NOTHING detects. With no
         # Hailo and no CPU backend (a device: ultralytics is not installed) it said

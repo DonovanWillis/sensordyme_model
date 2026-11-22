@@ -224,6 +224,40 @@ def status() -> tuple[bool, str]:
     return True, info.detail  # no HAT at all: CPU-only is the intended mode
 
 
+def readiness() -> str:
+    """What the accelerator could do, worded so it never claims work.
+
+    `status()` says "Hailo in use ..." for a configured HAT -- a config claim.
+    That is wrong wherever nothing runs on it (a Pose-only mode, or before the
+    first inference), so those callers use this: "Hailo ready", never "in use".
+    """
+    info = _accel_info or detect()
+    cfg = _accel_cfg
+    if not cfg.get("enabled", True):
+        return "accelerator disabled in config"
+    if _hailo_failed_reason:
+        return f"Hailo unavailable — {_hailo_failed_reason}"
+    if info.usable and cfg.get("yolo_hef"):
+        return f"Hailo ready ({cfg['yolo_hef']})"
+    if info.usable:
+        return "Hailo present, no compiled model configured (accelerator.yolo_hef)"
+    return info.detail
+
+
+def mode_status(uses_detector: bool, module_name: str = "") -> tuple[bool, str]:
+    """(healthy, detail) scoped to whether the running mode uses the accelerator.
+
+    A mode with no object detector (fall_detection is MediaPipe-Pose-only) is
+    healthy whatever the NPU's inference counter says -- the counter is
+    process-wide and still holds the previous mode's work -- and its text says
+    the accelerator is not used, never "in use" or "idle".
+    """
+    if not uses_detector:
+        mode = f" ({module_name})" if module_name else ""
+        return True, f"not used by this mode{mode}; {readiness()}"
+    return live_status()
+
+
 def live_status() -> tuple[bool, str]:
     """(healthy, detail) for /api/health — grounded in COMPLETED INFERENCES.
 

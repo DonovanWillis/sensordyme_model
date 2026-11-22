@@ -49,19 +49,20 @@ def _run_for(runtime, seconds):
 
 
 def test_a_degraded_device_can_still_be_switched_to_a_working_mode():
-    switched: list[str] = []
+    switched: list[tuple[str, str]] = []
     runtime = _runtime(_detection_degraded="no detector", dashboard=_Dashboard("elderly_monitoring"))
-    runtime._switch_preset = switched.append
+    runtime._switch_preset = lambda name, source="cloud": switched.append((name, source))
     _run_for(runtime, 0.3)
-    assert switched == ["elderly_monitoring"]
+    # Arrived through the device's own dashboard path: reported as a local switch.
+    assert switched == [("elderly_monitoring", "local")]
 
 
 def test_commands_are_read_while_the_camera_delivers_nothing():
-    switched: list[str] = []
+    switched: list[tuple[str, str]] = []
     runtime = _runtime(_detection_degraded=None, dashboard=_Dashboard("elderly_monitoring"))
-    runtime._switch_preset = switched.append
+    runtime._switch_preset = lambda name, source="cloud": switched.append((name, source))
     _run_for(runtime, 0.3)
-    assert switched == ["elderly_monitoring"]
+    assert switched == [("elderly_monitoring", "local")]
 
 
 def test_a_slow_module_swap_is_not_reported_as_a_hung_loop(monkeypatch):
@@ -90,7 +91,7 @@ def test_a_slow_module_swap_is_not_reported_as_a_hung_loop(monkeypatch):
 def test_a_command_that_raises_does_not_stop_the_loop():
     calls: list[str] = []
 
-    def explode(name):
+    def explode(name, source="cloud"):
         calls.append(name)
         raise RuntimeError("old_module.close() raised")
 

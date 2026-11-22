@@ -31,6 +31,7 @@ from urllib.parse import urlsplit
 from core import command_auth as auth
 from core import health_stamp
 from core.behavior.experimental import is_experimental
+from core.presets import MAX_PRESET_COMMAND_LEN
 
 #: Upper bound on the backlog. It must not exceed the backend's MAX_INGEST_EVENTS
 #: (cloud/app.py): the whole backlog goes up in one POST, so a queue larger than
@@ -81,8 +82,12 @@ BACKOFF_CAP_S = 30.0
 
 #: Protection command ids remembered for duplicate suppression (M6).
 _COMMAND_ID_MEMORY = 64
-#: Longest preset name / command id accepted from the backend.
+#: Longest command id / other short text accepted from the backend. A preset
+#: name has its own, longer limit: core/presets.MAX_PRESET_COMMAND_LEN, the one
+#: limit the backend, the uplink and the dashboard share for set_preset.
 _MAX_COMMAND_TEXT = 128
+#: How much of a refused preset name is kept as the rejection's subject.
+_REJECTED_SUBJECT_LEN = 64
 #: Signed-envelope command ids remembered (sd-auth-v1 `cid`), for duplicate refusal.
 _ENVELOPE_ID_MEMORY = 256
 #: The logical path a signed ingest request covers (docs/DEVICE_AUTH_CONTRACT.md):
@@ -194,6 +199,10 @@ class CloudUplink:
         self._active_preset: Optional[str] = None
         self._monitoring: Optional[dict] = None
         self._pending_preset: Optional[str] = None
+        #: A set_preset the uplink itself refused (oversize / not a string),
+        #: awaiting the runtime, which reports it as last_rejection {kind: "preset"}
+        #: so the backend stops re-sending a command the device will never apply.
+        self._pending_preset_rejection: Optional[dict] = None
         # Rule set currently enforced, reported upstream so the backend only
         # re-sends on a real change instead of on every poll.
         self._rules_version: str = ""
@@ -332,6 +341,10 @@ class CloudUplink:
         self._seen_envelope_ids: deque[str] = deque(maxlen=_ENVELOPE_ID_MEMORY)
         self._unsigned_announced = False
         self._last_rejection: Optional[str] = None
+        #: Reason code of the most recent refusal; unlike _last_rejection (which
+        #: only de-duplicates the log line) it is NOT cleared by a later verified
+        #: command, so health can say why the last refusal happened.
+        self._last_auth_reason: Optional[str] = None
         #: Commands refused by sd-auth-v1 verification since start (health / tests).
         self.command_auth_rejections = 0
 
@@ -339,8 +352,21 @@ class CloudUplink:
     def command_auth_mode(self) -> str:
         return self._auth_mode
 
+    def command_auth_state(self) -> dict:
+        """The device side of sd-auth-v1 for health (A7-9): {mode, rejections, last_reason}.
+
+        Reason codes only (core/command_auth.py vocabulary) -- never a key, tag,
+        nonce or command body.
+        """
+        return {
+            "mode": self._auth_mode,
+            "rejections": int(self.command_auth_rejections),
+            "last_reason": self._last_auth_reason,
+        }
+
     def _refuse_command(self, reason: str) -> None:
         self.command_auth_rejections += 1
+        self._last_auth_reason = reason
         if reason != self._last_rejection:
             # Reason code and nothing else: no key, tag or command body in the log.
             self._last_rejection = reason
@@ -645,6 +671,32 @@ class CloudUplink:
             pending, self._pending_preset = self._pending_preset, None
             return pending
 
+    def pop_pending_preset_rejection(self) -> Optional[dict]:
+        """A set_preset the uplink refused before the main loop saw it, if any.
+
+        {kind: "preset", subject: <name, at most 64 chars> | None,
+         code: "malformed_command", reason: <sentence>}; the runtime records it
+        with _record_rejection so the refusal reaches the backend and the app.
+        """
+        with self._lock:
+            pending, self._pending_preset_rejection = self._pending_preset_rejection, None
+            return pending
+
+    def _refuse_preset(self, preset: Any) -> None:
+        """Queue a rejection for a set_preset that can never be applied."""
+        if isinstance(preset, str):
+            subject: Optional[str] = preset[:_REJECTED_SUBJECT_LEN]
+            reason = (f"preset command is {len(preset)} characters; the device accepts at most "
+                      f"{MAX_PRESET_COMMAND_LEN}")
+        else:
+            subject = None
+            reason = f"preset command is a {type(preset).__name__}, not a preset name"
+        print(f"cloud_uplink: ignored a malformed set_preset command ({reason})")
+        with self._lock:
+            self._pending_preset_rejection = {
+                "kind": "preset", "subject": subject, "code": "malformed_command", "reason": reason,
+            }
+
     def pop_pending_protection(self) -> Optional[dict]:
         """A remote stop/resume awaiting the main loop, if any."""
         with self._lock:
@@ -810,11 +862,13 @@ class CloudUplink:
                 command = {}
             command = self._authenticated_command(data, command, nonce, health)
             preset = command.get("set_preset")
-            if isinstance(preset, str) and 0 < len(preset) <= _MAX_COMMAND_TEXT:
+            if isinstance(preset, str) and 0 < len(preset) <= MAX_PRESET_COMMAND_LEN:
                 with self._lock:
                     self._pending_preset = preset
-            elif preset:
-                print("cloud_uplink: ignored a malformed set_preset command")
+                    # A good command supersedes an older refusal not yet reported.
+                    self._pending_preset_rejection = None
+            elif preset is not None and preset != "":
+                self._refuse_preset(preset)
             if "set_rules" in command:
                 rules = command.get("set_rules")
                 with self._lock:

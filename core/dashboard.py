@@ -29,6 +29,7 @@ from __future__ import annotations
 import contextlib
 import hmac
 import json
+import os
 import secrets
 import select
 import socket
@@ -47,6 +48,7 @@ import numpy as np
 
 from core import camera_privacy as cp
 from core import diagnostics as dx
+from core import presets as preset_catalog
 from core.logging_setup import get_logger
 
 #: This module had no logger at all. It needs exactly one — the open-dashboard
@@ -244,6 +246,183 @@ def _heartbeat_part(stream_id: str, status: str, camera_age_ms: Optional[int], l
     return ("\r\n".join(lines) + "\r\n\r\n\r\n").encode()
 
 
+# ---------------------------------------------------------------------- preset readiness
+#: readiness.state values (additive /api/presets field). "active": this preset is
+#: running now (its live health is /api/health's). "not_running": nothing static
+#: stands in its way; it is simply not the running preset. "unavailable": a
+#: static fact says it cannot run here (see `reason`). "refused": the device's
+#: role forbids it (the same check POST /api/preset answers 409 with).
+READINESS_ACTIVE = "active"
+READINESS_NOT_RUNNING = "not_running"
+READINESS_UNAVAILABLE = "unavailable"
+READINESS_REFUSED = "refused"
+
+#: Capability kinds static_capability_facts() answers. The rest (camera,
+#: inference, alert_output, audible_alert) are shared by every preset or only
+#: known once running; they are reported as `unchecked`, never as available.
+_STATIC_KINDS = ("objects", "pose", "face", "hands")
+
+_READINESS_REGISTRY: dict = {}
+
+
+def _preset_base(name: Optional[str]) -> str:
+    """The preset a name runs, any ":variant" or "@settings" dropped."""
+    if not name:
+        return ""
+    try:
+        return preset_catalog.parse_preset_name(name)[0]
+    except (preset_catalog.PresetError, ValueError):
+        return name.partition(preset_catalog.SETTINGS_SEPARATOR)[0].partition(":")[0]
+
+
+def _module_present(name: str) -> bool:
+    import importlib.util
+    import sys
+
+    if name in sys.modules:
+        return True
+    try:
+        return importlib.util.find_spec(name) is not None
+    except (ImportError, ValueError):
+        return False
+
+
+def _objects_fact() -> dict:
+    """Whether an object-detection backend resolves, WITHOUT loading a model.
+
+    A detector already loaded counts. Otherwise the Hailo path is the one
+    get_yolo_model would take (accelerator enabled, `accelerator.yolo_hef` set
+    and present, HAT and HailoRT usable, not refused), then the CPU fallback
+    (`ultralytics` importable: a developer machine; never part of a device).
+    """
+    from core import accel, detectors
+
+    if getattr(detectors, "_model_cache", None):
+        return {"available": True, "reason": None, "basis": "a detector is loaded"}
+    cfg = dict(getattr(accel, "_accel_cfg", None) or {})
+    refused = accel.failure_reason()
+    hef = cfg.get("yolo_hef")
+    reason = refused
+    if cfg.get("enabled", True) and hef and not refused:
+        info = getattr(accel, "_accel_info", None) or accel.detect()
+        if not info.usable:
+            reason = info.detail
+        elif not os.path.exists(str(hef)):
+            reason = f"accelerator.yolo_hef points to a missing file: {hef}"
+        else:
+            return {"available": True, "reason": None, "basis": "hailo accelerator"}
+    if _module_present("ultralytics"):
+        return {"available": True, "reason": None, "basis": "ultralytics (CPU)"}
+    if not reason:
+        reason = ("no accelerator model is configured (accelerator.yolo_hef)" if not hef
+                  else "the accelerator is disabled in config")
+    return {"available": False,
+            "reason": f"no object-detection backend: {reason}, and no CPU detector is installed",
+            "basis": None}
+
+
+def static_capability_facts() -> dict[str, dict]:
+    """kind -> {available, reason, basis} for the kinds a preset can lack here.
+
+    Static facts only, cheap enough for a request: path tests, import-spec
+    lookups and what boot already decided (the model registry's integrity
+    refusals). Never a model load: probing a .hef would open a second Hailo
+    device next to the running one.
+    """
+    facts: dict[str, dict] = {}
+    try:
+        facts["objects"] = _objects_fact()
+    except Exception as exc:  # noqa: BLE001 - a failed probe is "unknown", reported as such
+        facts["objects"] = {"available": None, "reason": f"could not be checked ({exc})", "basis": None}
+    try:
+        from core import model_registry as mr
+
+        faults = mr.boot_artifact_faults()
+    except Exception:  # noqa: BLE001 - no registry: nothing was refused at boot
+        faults = {}
+    mediapipe = _module_present("mediapipe")
+    for kind in ("pose", "face", "hands"):
+        if kind in faults:
+            facts[kind] = {"available": False, "reason": f"refused by the model registry: {faults[kind]}",
+                           "basis": None}
+        elif not mediapipe:
+            facts[kind] = {"available": False, "reason": "mediapipe is not installed", "basis": None}
+        else:
+            facts[kind] = {"available": True, "reason": None, "basis": "mediapipe"}
+    return facts
+
+
+def _readiness_registry():
+    """The model registry, loaded once; None when it cannot be (logged once)."""
+    if "r" not in _READINESS_REGISTRY:
+        try:
+            from core.model_registry import load_registry
+
+            _READINESS_REGISTRY["r"] = load_registry()
+        except Exception as exc:  # noqa: BLE001 - readiness reports it as unchecked
+            log.warning("preset readiness: model registry not loaded (%s)", exc)
+            _READINESS_REGISTRY["r"] = None
+    return _READINESS_REGISTRY["r"]
+
+
+def preset_readiness(name: str, preset: dict, presets: dict, *, active: bool, facts: dict,
+                     registry=None, refusal: Optional[str] = None) -> dict:
+    """Whether `name` could run on this device, from static facts.
+
+    {available, state, reason, missing, unchecked}. `available` is True when
+    the preset is running or nothing static stops it; `state` separates
+    "not_running" (could run, is not the running one) from "unavailable" (a
+    required capability cannot be provided here, or the registry does not
+    describe its module) and "refused" (the role forbids it). Optional
+    capabilities never make a preset unavailable. This is not live health: a
+    switch can still fail at load (services/runtime.py reports that).
+    """
+    required = [str(k) for k in preset.get("required_capabilities") or []]
+    unchecked = sorted({k for k in required if k not in _STATIC_KINDS})
+    missing: list[str] = []
+    reasons: list[str] = []
+    for kind in required:
+        fact = facts.get(kind)
+        if kind not in _STATIC_KINDS or fact is None:
+            continue
+        if fact.get("available") is None:
+            unchecked.append(kind)
+        elif not fact.get("available"):
+            missing.append(kind)
+            reasons.append(f"{kind}: {fact.get('reason') or 'not available'}")
+    module = preset.get("module")
+    if not module:
+        reasons.append("the preset names no module")
+    elif registry is not None:
+        try:
+            from core import model_registry as mr
+
+            mr.preset_view(registry, name, presets)
+        except KeyError:
+            reasons.append(f"the model registry does not describe module '{module}'")
+        except Exception as exc:  # noqa: BLE001 - unknown, not unavailable
+            log.debug("preset readiness: registry view failed for %s: %s", name, exc)
+            unchecked.append("registry")
+    else:
+        unchecked.append("registry")
+    if active:
+        state = READINESS_ACTIVE
+    elif refusal:
+        state = READINESS_REFUSED
+    elif reasons:
+        state = READINESS_UNAVAILABLE
+    else:
+        state = READINESS_NOT_RUNNING
+    reason = refusal if state == READINESS_REFUSED else ("; ".join(reasons) or None)
+    return {
+        "available": state in (READINESS_ACTIVE, READINESS_NOT_RUNNING),
+        "state": state,
+        "reason": reason if state != READINESS_ACTIVE else None,
+        "missing": missing,
+        "unchecked": sorted(set(unchecked)),
+    }
+
+
 class DashboardServer:
     """Threaded local web app fed by the main loop; never blocks the camera."""
 
@@ -319,6 +498,8 @@ class DashboardServer:
         self._jpeg_quality = max(1, min(100, int(jpeg_quality)))
         self._stream_interval = 1.0 / max(1.0, float(stream_fps))
         self._pending_preset: Optional[str] = None
+        #: (monotonic time, static_capability_facts()) for /api/presets readiness.
+        self._readiness_cache: Optional[tuple[float, dict]] = None
         self._pending_protection: Optional[dict] = None
         #: Role, protection state and the last refused change (M0.1), from the runtime.
         self._policy_state: dict = {}
@@ -586,9 +767,9 @@ class DashboardServer:
                     elif self.path.startswith("/api/preset"):
                         payload = self._read_json()
                         name = str(payload.get("preset", ""))
-                        base = name.partition(":")[0]
-                        if base not in dashboard._presets:
-                            self._json({"error": f"unknown preset '{name}'"}, 400)
+                        problem = dashboard.preset_request_problem(name)
+                        if problem:
+                            self._json({"error": problem}, 400)
                             return
                         guard = dashboard.preset_guard
                         refusal = guard(name) if callable(guard) else None
@@ -1327,8 +1508,73 @@ class DashboardServer:
             self._active_preset = name
             self._module_name = module_name
 
-    def presets_state(self) -> dict:
+    def preset_request_problem(self, name: str) -> Optional[str]:
+        """Why a POST /api/preset name cannot be queued, or None.
+
+        The same grammar the runtime applies (core/presets.py): "mode",
+        "mode:variant", "mode@k=v" and "mode:variant@k=v", aliases resolved.
+        The base used to be `name.partition(":")[0]`, which kept an "@settings"
+        suffix on a name with no variant, so "driver_safety@drowsy_seconds=2"
+        was refused here as an unknown preset while the cloud path ran it. A
+        bad variant or setting is refused now, with the reason, rather than
+        accepted and then rejected later in the inference loop.
+        """
+        if not name:
+            return "unknown preset ''"
+        if len(name) > preset_catalog.MAX_PRESET_COMMAND_LEN:
+            return f"preset name longer than {preset_catalog.MAX_PRESET_COMMAND_LEN} characters"
+        try:
+            base, _variant, _settings = preset_catalog.parse_preset_name(
+                preset_catalog.resolve_preset(name, self._presets))
+        except (preset_catalog.PresetError, ValueError) as exc:
+            return f"invalid preset '{name}': {exc}"
+        if base not in self._presets:
+            return f"unknown preset '{name}'"
+        try:
+            preset_catalog.preset_overrides(name, self._presets)
+        except (preset_catalog.PresetError, ValueError) as exc:
+            return f"invalid preset '{name}': {exc}"
+        return None
+
+    #: Static readiness facts are re-probed at most this often (seconds). They
+    #: change rarely (a HAT reseated, the accelerator refused after a load) and
+    #: the probe is a few path tests and import-spec lookups, never a model load.
+    READINESS_FACTS_TTL_S = 30.0
+
+    def _readiness_facts(self) -> dict:
+        now = time.monotonic()
+        cached = self._readiness_cache
+        if cached is not None and now - cached[0] < self.READINESS_FACTS_TTL_S:
+            return cached[1]
+        facts = static_capability_facts()
+        self._readiness_cache = (now, facts)
+        return facts
+
+    def presets_readiness(self) -> dict[str, dict]:
+        """name -> readiness for every preset this device lists (see preset_readiness)."""
         with self._lock:
+            presets = dict(self._presets)
+            active_base = _preset_base(self._active_preset)
+        facts = self._readiness_facts()
+        registry = _readiness_registry()
+        guard = self.preset_guard
+        out = {}
+        for name, preset in presets.items():
+            refusal = None
+            if callable(guard):
+                try:
+                    refusal = guard(name)
+                except Exception as exc:  # noqa: BLE001 - one bad guard call must not break the listing
+                    log.debug("preset guard failed for %s: %s", name, exc)
+            out[name] = preset_readiness(
+                name, preset or {}, presets, active=name == active_base, facts=facts,
+                registry=registry, refusal=refusal)
+        return out
+
+    def presets_state(self) -> dict:
+        readiness = self.presets_readiness()
+        with self._lock:
+            active_base = _preset_base(self._active_preset)
             return {
                 "active": self._active_preset,
                 "presets": [
@@ -1337,11 +1583,14 @@ class DashboardServer:
                         "title": p.get("title", name),
                         "description": p.get("description", ""),
                         "module": p.get("module", ""),
-                        "active": name == (self._active_preset or "").partition(":")[0],
+                        "active": name == active_base,
                         "variants": [
                             {"name": vname, "title": v.get("title", vname)}
                             for vname, v in (p.get("variants") or {}).items()
                         ],
+                        # Additive: whether this preset could run here, from
+                        # static facts only (preset_readiness).
+                        "readiness": readiness.get(name),
                     }
                     for name, p in self._presets.items()
                 ],

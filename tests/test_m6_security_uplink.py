@@ -13,6 +13,7 @@ import types
 import pytest
 import requests
 
+from core.presets import MAX_PRESET_COMMAND_LEN
 from core.uplink import CloudUplink, cleartext_remote
 
 KEY = "dk_0123456789abcdef0123456789abcdef"
@@ -78,11 +79,15 @@ def test_the_seen_id_memory_is_bounded():
     assert len(uplink._seen_command_ids) <= 64
 
 
-@pytest.mark.parametrize("bad", [{"name": "x"}, ["driver_safety"], 7, "p" * 500])
+# One past the shared cloud -> device limit (core/presets.py); 500 used to be
+# oversize when the uplink capped preset names at 128.
+@pytest.mark.parametrize("bad", [{"name": "x"}, ["driver_safety"], 7, "p" * (MAX_PRESET_COMMAND_LEN + 1)])
 def test_a_malformed_set_preset_is_ignored(bad):
     uplink = _uplink([{"set_preset": bad}])
     uplink._run()
     assert uplink.pop_pending_preset() is None
+    # Refused out loud, so the runtime reports it and the backend stops re-sending.
+    assert uplink.pop_pending_preset_rejection()["code"] == "malformed_command"
 
 
 def test_a_valid_set_preset_still_arrives():
