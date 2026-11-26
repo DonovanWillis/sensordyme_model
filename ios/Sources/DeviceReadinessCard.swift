@@ -97,12 +97,14 @@ struct DeviceReadinessCard: View {
             return
         }
         do {
-            // Through DeviceHealth.fetch, with the device token. The dashboard
+            // Through DeviceHealth.fetch, with this iPhone's paired session (or an
+            // older install's legacy token). The dashboard
             // fails closed on a network bind (core/dashboard.py `_authorized`),
             // so the token-less request this used to make got a 401 on every
             // real device and the card said "it may still be starting up" after
             // every successful setup.
-            health = try await DeviceHealth.fetch(baseURL: baseURL, token: state.deviceToken, timeout: 6)
+            let credential = await LocalAccessCenter.shared.credential(baseURL: baseURL) ?? state.deviceToken
+            health = try await DeviceHealth.fetch(baseURL: baseURL, token: credential, timeout: 6)
         } catch let error as APIError where error.status == 401 || error.status == 403 {
             failure = error.message
         } catch {

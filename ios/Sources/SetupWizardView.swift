@@ -254,7 +254,7 @@ struct SetupWizardView: View {
                 .buttonStyle(SDButtonStyle(kind: .secondary))
                 .accessibilityIdentifier("wizard.setupPage")
                 Text(state.deviceToken.isEmpty
-                     ? "The page is the device's own, at 10.42.0.1 on its setup network. If it asks for a device token, add the device's token in Settings → Live feed first."
+                     ? "The page is the device's own, at 10.42.0.1 on its setup network. If it asks for a device token, use Bluetooth setup instead: it pairs this iPhone with no token."
                      : "The page is the device's own, at 10.42.0.1 on its setup network. Its address includes your device token so the page can change the device's Wi-Fi; it opens inside ORYN EDGE and is not added to Safari's history.")
                     .font(SD.Typography.caption)
                     .foregroundStyle(SD.Colors.textTertiary)

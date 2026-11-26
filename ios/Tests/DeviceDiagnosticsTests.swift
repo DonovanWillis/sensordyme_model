@@ -1,3 +1,4 @@
+// run.sh deps: MJPEGStream
 import Foundation
 
 // Standalone, run by ios/Tests/run.sh (concatenated with ios/Sources/DeviceDiagnostics.swift).
@@ -121,7 +122,8 @@ check(DiagnosticsAccess.available(reported: DiagnosticsFlag(enabled: true, schem
 check(DiagnosticsAccess.problem(status: 404, hasToken: true).contains("developer_diagnostics"), "404 names the switch")
 check(DiagnosticsAccess.problem(status: 403, hasToken: true).contains("dashboard.token"), "403 names the token config")
 check(DiagnosticsAccess.problem(status: 401, hasToken: true).contains("rejected"), "401 with a token: rejected")
-check(DiagnosticsAccess.problem(status: 401, hasToken: false).contains("Add it"), "401 without one: add it")
+check(DiagnosticsAccess.problem(status: 401, hasToken: false).contains("isn't paired"), "401 without one: pair it")
+check(!DiagnosticsAccess.problem(status: 401, hasToken: false).contains("Device token"), "never sends the user to find a token")
 let flag = try? JSONDecoder().decode(DiagnosticsFlag.self, from: #"{"enabled": true, "schema": "sd-diagnostics/1"}"#.data(using: .utf8)!)
 check(flag?.enabled == true, "the /api/health diagnostics flag decodes")
 

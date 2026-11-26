@@ -7,8 +7,8 @@ import Foundation
 ///
 /// Developer-only. The app offers it only when the device's own health report
 /// says diagnostics are switched on (`dashboard.developer_diagnostics: true`)
-/// AND this phone holds the device token (Settings > Live feed). The device
-/// refuses it without the token anyway; the app simply never asks.
+/// AND this iPhone is paired with it. The device refuses it otherwise anyway;
+/// the app simply never asks.
 ///
 /// Foundation-only so ios/Tests/DeviceDiagnosticsTests.swift can decode real
 /// payloads and pin the wording without Xcode.
@@ -152,7 +152,7 @@ struct DeviceDiagnostics: Decodable, Equatable {
         return decoded
     }
 
-    /// `GET <base>/api/diagnostics` with the device token. Errors carry a sentence
+    /// `GET <base>/api/diagnostics` with the camera credential (paired session or legacy token). Errors carry a sentence
     /// a developer can act on (DiagnosticsAccess.problem).
     static func fetch(baseURL: String, token: String, timeout: TimeInterval = 6) async throws -> DeviceDiagnostics {
         guard let url = URL(string: baseURL)?.appendingPathComponent("api/diagnostics") else {
@@ -163,7 +163,7 @@ struct DeviceDiagnostics: Decodable, Equatable {
         var request = URLRequest(url: url)
         request.timeoutInterval = timeout
         request.cachePolicy = .reloadIgnoringLocalCacheData
-        request.setValue(cleaned, forHTTPHeaderField: "X-Device-Token")
+        MJPEGStreamRequest.authorize(&request, credential: cleaned)
         let (data, response) = try await URLSession.shared.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard status == 200 else {
@@ -186,7 +186,7 @@ struct DiagnosticsFlag: Decodable, Equatable {
 
 /// When the app may offer the developer diagnostics screen, and what a refusal means.
 enum DiagnosticsAccess {
-    /// Only when the device reports them switched on AND the phone holds the device token.
+    /// Only when the device reports them switched on AND the phone can authenticate (paired session or legacy token).
     static func available(reported: DiagnosticsFlag?, token: String) -> Bool {
         reported?.enabled == true && !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
@@ -194,8 +194,8 @@ enum DiagnosticsAccess {
     static func problem(status: Int, hasToken: Bool) -> String {
         switch status {
         case 401:
-            return hasToken ? "The device rejected this phone's device token. Check Settings > Live feed > Device token."
-                : "Diagnostics need the device token. Add it under Settings > Live feed > Device token."
+            return hasToken ? "The device rejected this iPhone. Pair it again with Bluetooth setup."
+                : "This iPhone isn't paired with the device yet. Pair it with Bluetooth setup."
         case 403:
             return "The device has no dashboard.token configured, so it never serves diagnostics."
         case 404:

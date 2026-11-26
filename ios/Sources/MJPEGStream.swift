@@ -116,8 +116,8 @@ enum MJPEGStreamState: Equatable {
             return reason.map { "\(head) — \($0)" } ?? head
         case .unauthorized(let hasToken):
             return hasToken
-                ? "device rejected the token — check Settings → Device token"
-                : "this device requires a token — add it in Settings → Device token"
+                ? "the camera rejected this iPhone — pair it again with Bluetooth setup"
+                : "this iPhone isn't paired with the camera yet — pair it with Bluetooth setup"
         case .unusableAddress:
             return "device address isn't a valid URL — check Settings → Live feed"
         case .needsPairing:
@@ -460,6 +460,20 @@ enum MJPEGStreamRequest {
 
     static func sessionCredential(_ session: String) -> String { sessionPrefix + session }
 
+    /// Puts a credential on a request to the camera: a session as `X-SD-Session`,
+    /// a legacy token as `X-Device-Token`, nothing when it is empty. Every call
+    /// to the camera's /api and /stream goes through here, so a paired iPhone
+    /// never needs the token anywhere. Trimmed: the device compares byte for
+    /// byte, and a pasted newline would make the right secret fail.
+    static func authorize(_ request: inout URLRequest, credential: String) {
+        let cleaned = credential.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let session = session(in: cleaned) {
+            if !session.isEmpty { request.setValue(session, forHTTPHeaderField: "X-SD-Session") }
+        } else if !cleaned.isEmpty {
+            request.setValue(cleaned, forHTTPHeaderField: tokenHeader)
+        }
+    }
+
     /// The session inside a credential, or nil for a legacy token.
     static func session(in credential: String) -> String? {
         credential.hasPrefix(sessionPrefix) ? String(credential.dropFirst(sessionPrefix.count)) : nil
@@ -477,12 +491,7 @@ enum MJPEGStreamRequest {
         // byte for byte (hmac.compare_digest), so one trailing newline from a
         // paste makes the CORRECT secret return 401 -- and a value written by an
         // older build never passed through the trimming setter.
-        let cleaned = token.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let session = session(in: cleaned) {
-            if !session.isEmpty { request.setValue(session, forHTTPHeaderField: "X-SD-Session") }
-        } else if !cleaned.isEmpty {
-            request.setValue(cleaned, forHTTPHeaderField: tokenHeader)
-        }
+        authorize(&request, credential: token)
         // M8.3: ask for heartbeat parts. A device that predates them ignores an
         // unknown request header; one that knows them answers with
         // X-Stream-Heartbeat-Interval-Ms. It grants nothing: auth is the token.

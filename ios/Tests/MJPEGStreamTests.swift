@@ -128,8 +128,11 @@ do {
           "the first retry is not made to sound alarming")
     check(MJPEGStreamState.reconnecting(attempt: 4, reason: nil).message?.contains("attempt 4") == true,
           "a repeated retry admits how many times it has tried")
-    check(MJPEGStreamState.unauthorized(hasToken: true).message?.contains("Settings") == true,
-          "a rejected token names the setting that fixes it")
+    check(MJPEGStreamState.unauthorized(hasToken: true).message?.contains("Bluetooth setup") == true,
+          "a refused iPhone names what fixes it: pairing again")
+    check(MJPEGStreamState.unauthorized(hasToken: true).message?.contains("token") == false
+          && MJPEGStreamState.unauthorized(hasToken: false).message?.contains("token") == false,
+          "the user is never sent to find a device token")
     check(MJPEGStreamState.unusableAddress.message?.contains("Settings") == true,
           "an unusable address names the setting that fixes it")
 }
@@ -232,10 +235,10 @@ do {
           "a rejected token stops retrying — retrying cannot supply a token")
     check(!MJPEGStreamState.unauthorized(hasToken: false).isRecoverableAutomatically,
           "a device that requires a token the app doesn't have also stops retrying")
-    check(MJPEGStreamState.unauthorized(hasToken: false).message?.contains("requires a token") == true,
-          "with NO token stored, it asks for one instead of claiming the token was wrong")
+    check(MJPEGStreamState.unauthorized(hasToken: false).message?.contains("isn't paired") == true,
+          "with NO credential, it asks for pairing instead of claiming the credential was wrong")
     check(MJPEGStreamState.unauthorized(hasToken: true).message?.contains("rejected") == true,
-          "with a token stored, it says the device rejected it")
+          "with a credential, it says the camera rejected this iPhone")
     check(MJPEGStreamState.unauthorized(hasToken: false).message
           != MJPEGStreamState.unauthorized(hasToken: true).message,
           "the two cases need different actions, so they read differently")
@@ -495,6 +498,23 @@ do {
     } else {
         check(false, "a part response is a frame header")
     }
+}
+
+print("\nOne credential helper for every camera request:")
+// One credential helper for every camera request: a paired session goes out as
+// X-SD-Session, a legacy token as X-Device-Token, never both, nothing when empty.
+do {
+    var session = URLRequest(url: URL(string: "http://cam.local:8899/api/health")!)
+    MJPEGStreamRequest.authorize(&session, credential: MJPEGStreamRequest.sessionCredential("abc"))
+    check(session.value(forHTTPHeaderField: "X-SD-Session") == "abc"
+          && session.value(forHTTPHeaderField: "X-Device-Token") == nil, "a session goes out as X-SD-Session only")
+    var legacy = URLRequest(url: URL(string: "http://cam.local:8899/api/health")!)
+    MJPEGStreamRequest.authorize(&legacy, credential: " tok\n")
+    check(legacy.value(forHTTPHeaderField: "X-Device-Token") == "tok"
+          && legacy.value(forHTTPHeaderField: "X-SD-Session") == nil, "a legacy token goes out trimmed as X-Device-Token only")
+    var none = URLRequest(url: URL(string: "http://cam.local:8899/api/health")!)
+    MJPEGStreamRequest.authorize(&none, credential: "  ")
+    check(none.allHTTPHeaderFields?.isEmpty ?? true, "no credential: no auth header")
 }
 
 print(failures == 0 ? "\nPASSED" : "\n\(failures) FAILURE(S)")

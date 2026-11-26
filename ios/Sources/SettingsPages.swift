@@ -9,7 +9,9 @@ struct LiveFeedSettingsView: View {
     @EnvironmentObject private var state: AppState
     @StateObject private var discovery = DeviceDiscovery()
     /// Local draft so the field is editable without writing the Keychain on every keystroke.
-    @State private var tokenDraft = ""
+    /// This iPhone's credential for the camera, found by checkHealth: its
+    /// paired session (or, on an older install, a stored legacy token).
+    @State private var credential = ""
     @State private var health: DeviceHealth?
     @State private var healthCheckedAt: Date?
     @State private var healthError: String?
@@ -73,30 +75,6 @@ struct LiveFeedSettingsView: View {
                     Text("The device publishes itself on the Wi-Fi it is joined to, so the phone has to be on that same network. Tap a device found to stream from it.")
                 }
 
-                // The feed and /api on the device both require this token.
-                Section {
-                    SecureField("Device token", text: $tokenDraft)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .onSubmit { state.deviceToken = tokenDraft }
-                        .accessibilityIdentifier("settings.deviceToken")
-                    if tokenDraft != state.deviceToken {
-                        Button("Save token") { state.deviceToken = tokenDraft }
-                            .accessibilityIdentifier("settings.saveToken")
-                    }
-                } header: {
-                    Text("Device token (older setups)")
-                } footer: {
-                    // M12: a camera paired with this iPhone (Bluetooth setup or the
-                    // account) needs no token. The token stays only as the way an
-                    // older install moves over: the app pairs itself with it once.
-                    Text(state.deviceToken.isEmpty
-                         ? "Not needed: a camera set up over Bluetooth or added to your account is paired with this iPhone automatically. Only for an older setup that used dashboard.token: paste it once and the app pairs this iPhone with it, then stops needing it."
-                         : (tokenDraft != state.deviceToken
-                            ? "Not saved yet. The saved token is still in use."
-                            : "Saved to this phone's keychain. The app uses it once to pair this iPhone with the camera, then forgets it."))
-                }
-
                 // M8.4 (owner Decision C): from the account, as the device reports it.
                 if !state.isDemo {
                     CameraModeSection()
@@ -153,12 +131,12 @@ struct LiveFeedSettingsView: View {
 
                 // M10, developer-only: shown ONLY when the device itself reports
                 // diagnostics switched on (dashboard.developer_diagnostics) and this
-                // phone holds its token. A shipped device reports them off, so the
+                // phone is paired with it. A shipped device reports them off, so the
                 // consumer never sees this section.
-                if DiagnosticsAccess.available(reported: health?.diagnostics, token: state.deviceToken) {
+                if DiagnosticsAccess.available(reported: health?.diagnostics, token: credential) {
                     Section {
                         NavigationLink {
-                            DeviceDiagnosticsView(baseURL: state.deviceLocalURL, token: state.deviceToken)
+                            DeviceDiagnosticsView(baseURL: state.deviceLocalURL, token: credential)
                         } label: {
                             Label("Developer diagnostics", systemImage: "ladybug")
                         }
@@ -166,7 +144,7 @@ struct LiveFeedSettingsView: View {
                     } header: {
                         Text("Developer")
                     } footer: {
-                        Text("What the device detects, the evidence behind its decisions and where each frame's time goes. Read from the device over this Wi-Fi with its token; never sent anywhere else.")
+                        Text("What the device detects, the evidence behind its decisions and where each frame's time goes. Read from the device over this Wi-Fi by this paired iPhone; never sent anywhere else.")
                     }
                 }
             }
@@ -175,7 +153,6 @@ struct LiveFeedSettingsView: View {
         .orynFormStyle()
         .navigationTitle("Live feed")
         .navigationBarTitleDisplayMode(.inline)
-        .onAppear { tokenDraft = state.deviceToken }
         .onDisappear { discovery.stop() }
     }
 
@@ -183,7 +160,8 @@ struct LiveFeedSettingsView: View {
         checkingHealth = true
         defer { checkingHealth = false }
         do {
-            health = try await DeviceHealth.fetch(baseURL: state.deviceLocalURL, token: state.deviceToken)
+            credential = await LocalAccessCenter.shared.credential(baseURL: state.deviceLocalURL) ?? state.deviceToken
+            health = try await DeviceHealth.fetch(baseURL: state.deviceLocalURL, token: credential)
             healthCheckedAt = Date()
             healthError = nil
         } catch {

@@ -71,7 +71,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Devices")
                 } footer: {
-                    Text("Bluetooth setup is for a new device, or one moved somewhere new. Live feed is the picture on this Wi-Fi: finding the device, its token and its health.")
+                    Text("Bluetooth setup is for a new device, or one moved somewhere new. Live feed is the picture on this Wi-Fi: finding the device and its health.")
                 }
 
                 Section {
@@ -156,8 +156,6 @@ struct SettingsView: View {
                             state.signOut()
                         }
                         .accessibilityIdentifier("settings.logout")
-                    } footer: {
-                        Text("Signing out also forgets this phone's device token.")
                     }
                     .id("settings.end")
                 }

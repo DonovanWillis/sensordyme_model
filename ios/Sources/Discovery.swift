@@ -253,6 +253,7 @@ struct DeviceHealth: Decodable {
     /// The camera's own SD- id, when it reported one.
     var deviceID: String? { device?.device_id }
 
+    /// `token` is the camera credential: the paired session (LocalAccessCenter.credential) or a legacy token.
     static func fetch(baseURL: String, token: String, timeout: TimeInterval = 8) async throws -> DeviceHealth {
         guard let url = URL(string: baseURL)?.appendingPathComponent("api/health") else {
             throw APIError(message: "invalid device address")
@@ -260,13 +261,11 @@ struct DeviceHealth: Decodable {
         var request = URLRequest(url: url)
         request.timeoutInterval = timeout
         request.cachePolicy = .reloadIgnoringLocalCacheData
-        let cleaned = token.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !cleaned.isEmpty {
-            request.setValue(cleaned, forHTTPHeaderField: MJPEGStreamRequest.tokenHeader)
-        }
+        MJPEGStreamRequest.authorize(&request, credential: token)
         let (data, response) = try await URLSession.shared.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        if let problem = Self.problem(status: status, hasToken: !cleaned.isEmpty) {
+        let hasCredential = !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if let problem = Self.problem(status: status, hasToken: hasCredential) {
             throw APIError(message: problem, status: status)
         }
         return try JSONDecoder().decode(DeviceHealth.self, from: data)

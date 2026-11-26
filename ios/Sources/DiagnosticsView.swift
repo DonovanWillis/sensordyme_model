@@ -259,10 +259,14 @@ struct DiagnosticsView: View {
             results.append(.init(name: "Device address configured", passed: true, detail: device))
         }
 
+        // This iPhone's credential for the camera: its paired session, or an
+        // older install's legacy token.
+        let credential = device.isEmpty ? "" : (await LocalAccessCenter.shared.credential(baseURL: device) ?? state.deviceToken)
+
         // 5. device reachable (its on-device health monitor answers)
         if !device.isEmpty {
             do {
-                let health = try await DeviceHealth.fetch(baseURL: device, token: state.deviceToken)
+                let health = try await DeviceHealth.fetch(baseURL: device, token: credential)
                 let summary = health.components
                     .filter { $0.value.state != "ok" }
                     .map { "\($0.key): \($0.value.state)" }
@@ -270,7 +274,7 @@ struct DiagnosticsView: View {
                 results.append(.init(name: "Device reachable", passed: true,
                                      detail: "overall \(health.state)\(summary.isEmpty ? "" : " (\(summary))")"))
             } catch let error as APIError where error.status == 401 || error.status == 403 {
-                // The device answered and refused the token: a settings problem,
+                // The device answered and refused this iPhone: a pairing problem,
                 // so no advice about Wi-Fi or power, which cannot fix it.
                 results.append(.init(name: "Device reachable", passed: false,
                                      detail: "the device answered but \(error.message)"))
@@ -296,14 +300,14 @@ struct DiagnosticsView: View {
             var req = URLRequest(url: url)
             req.timeoutInterval = 6
             req.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
-            if !state.deviceToken.isEmpty { req.setValue(state.deviceToken, forHTTPHeaderField: "X-Device-Token") }
+            MJPEGStreamRequest.authorize(&req, credential: credential)
             var connected = false
             do {
                 let (bytes, resp) = try await URLSession.shared.bytes(for: req)
                 let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
                 if status == 401 || status == 403 {
                     results.append(.init(name: "Live stream", passed: false,
-                                         detail: "device rejected the token (\(status)) — the device's dashboard.token and Settings → Live feed → Device token must match"))
+                                         detail: "the camera refused this iPhone (\(status)) — pair it again with Bluetooth setup"))
                 } else if status == 200 {
                     connected = true
                     var parser = MJPEGFrameParser()

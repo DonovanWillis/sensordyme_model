@@ -101,6 +101,27 @@ final class LocalAccessCenter: ObservableObject {
         return MJPEGStreamRequest.sessionCredential(session)
     }
 
+    /// The credential for a read on a camera's /api (health, diagnostics, the
+    /// stream check): this iPhone's paired session, opened now if there is
+    /// none yet. Nil when this iPhone is not paired with that camera; callers
+    /// then fall back to a legacy token an older install may still hold.
+    ///
+    /// The camera is named by its SD- id when the caller knows it, else by
+    /// the address the caller is about to use, else it is the only paired one.
+    func credential(hardwareID: String? = nil, baseURL: String? = nil) async -> String? {
+        let usable = devices.filter(\.isUsable)
+        let cleanedURL = baseURL?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let camera: TrustedDevice? =
+            hardwareID.flatMap { id in usable.first { Self.id($0.hardwareID) == Self.id(id) } }
+            ?? usable.first { !cleanedURL.isEmpty && (address($0.hardwareID) == cleanedURL || $0.lastKnownURL == cleanedURL) }
+            ?? (usable.count == 1 ? usable.first : nil)
+        guard let camera else { return nil }
+        if let ready = streamCredential(camera.hardwareID) { return ready }
+        let hints = cleanedURL.isEmpty ? [] : [cleanedURL]
+        guard await connect(camera.hardwareID, hints: hints) else { return nil }
+        return streamCredential(camera.hardwareID)
+    }
+
     /// The camera refused the stream's session (it restarted, or the session
     /// ended): open a new one. The new credential publishes through `sessions`.
     func renewSession(_ hardwareID: String) async {
