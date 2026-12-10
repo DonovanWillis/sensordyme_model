@@ -474,6 +474,11 @@ def test_a_malformed_config_stops_once_and_never_loops(tmp_path):
 
 
 # ---------------------------------------------------------------------- long-running monitoring
+# Its own budget: it replays twenty simulated minutes and legitimately takes
+# 30-51 s on a Mac (51 s measured under CPU contention, 2026-12-10), too close
+# to the suite-wide 60 s hang timeout for a slower CI runner. Still bounded, so a
+# real hang is still caught.
+@pytest.mark.timeout(180)
 def test_twenty_minutes_of_monitoring_with_faults_keeps_every_episode(stack, monitor):
     import gc
     import threading

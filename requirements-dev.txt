@@ -26,10 +26,16 @@ pytest==8.3.3
 pytest-cov==7.1.0
 coverage==7.16.0
 
-# A hung test is the failure mode that costs the most: the suite runs in ~18s,
-# so anything past 60s is a deadlock (a thread that never joins, a socket that
+# A hung test is the failure mode that costs the most: almost every test runs in
+# well under a second, so anything past 60s is a deadlock (a thread that never joins, a socket that
 # never times out), not slowness. Without this, CI burns its whole job timeout.
 pytest-timeout==2.4.0
+
+# Parallel runs (`make test-fast`): the full suite is ~14 min sequentially
+# (837 s, 2026-12-09) and 210 s with -n auto --dist loadfile on a 10-core Mac
+# (2026-12-10, 5308 passed). loadfile keeps each module's tests on one worker,
+# so module-level fixtures and fakes stay where they were written to run.
+pytest-xdist==3.8.0
 
 # --- Lint / format ------------------------------------------------------------
 # Rule set is pinned in ruff.toml. Ruff adds and reclassifies rules in every

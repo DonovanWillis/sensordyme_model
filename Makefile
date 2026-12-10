@@ -1,7 +1,7 @@
 .PHONY: help dev dev-debug dev-max dev-openpilot dev-skinnemoen dev-dashsentinel \
         bench accuracy accuracy-dataset accuracy-gate report deploy deploy-preflight \
         deploy-adopt deploy-status deploy-rollback demo-check demo-cycle \
-        release-manifest release-verify verify-release check-yanked secrets-scan \
+        release-manifest release-verify verify-release check-yanked secrets-scan test-fast \
         test test-cov test-ios lint lint-fix fmt-check typecheck audit check mutants \
         setup-dev hooks clean sim sim-backend sim-device sim-scenarios sim-e2e acceptance acceptance-full
 
@@ -148,8 +148,11 @@ report: ## Generate the weekly PDF report from data/events.csv
 RUFF    ?= $(shell command -v ruff    2>/dev/null || echo "uvx ruff@0.16.4")
 PYRIGHT ?= $(shell command -v pyright 2>/dev/null || echo "uvx pyright@1.1.411")
 
-test: ## Run the full test suite (~20s)
+test: ## Run the full test suite sequentially (~14 min; `make test-fast` is ~4x faster)
 	$(VENV)/python -m pytest -q
+
+test-fast: ## Run the full suite in parallel (pytest-xdist, one worker per core; ~3.5 min on a 10-core Mac)
+	$(VENV)/python -m pytest -q -p no:cacheprovider -n auto --dist loadfile
 
 test-cov: ## Run the tests with a coverage report over the decision-making code
 	$(VENV)/python -m pytest -q \
