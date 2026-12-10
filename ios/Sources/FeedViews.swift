@@ -417,7 +417,7 @@ struct MJPEGFrame: View {
                 // happening, and for a rejected token or a malformed address
                 // nothing is.
                 Image(systemName: "exclamationmark.triangle")
-                    .font(.system(size: 24, weight: .light))
+                    .sdScaledFont(24, relativeTo: .title, weight: .light)
                     .foregroundStyle(SD.Colors.textSecondary)
                     .frame(height: 230)
                     .accessibilityHidden(true)

@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 // MARK: - ORYN EDGE design system
 //
@@ -44,17 +45,20 @@ enum SD {
 
         // Text
         static let textPrimary = Color(hex: 0xF2F1ED)   // bone-50
-        static let textSecondary = Color(hex: 0xB6BABE) // steel-200
+        // Increase Contrast (Settings > Accessibility > Display & Text Size) lifts
+        // these to the next stronger step: tests/test_ios_contrast.py checks AAA text
+        // and 3:1 lines on every surface.
+        static let textSecondary = Color.sdAdaptive(0xB6BABE, highContrast: 0xD3D6D9) // steel-200
         /// Captions and metadata. steel-300 rather than steel-400: 400 is under
         /// 4.5:1 on ink and these are small.
-        static let textTertiary = Color(hex: 0x8F959B)  // steel-300
+        static let textTertiary = Color.sdAdaptive(0x8F959B, highContrast: 0xB6BABE)  // steel-300
         /// Placeholders and disabled glyphs only.
-        static let textDisabled = Color(hex: 0x6C7278)  // steel-400
+        static let textDisabled = Color.sdAdaptive(0x6C7278, highContrast: 0xA3A9AF)  // steel-400
         static let textOnAccent = Color(hex: 0x0A0B0C)  // ink on bone
 
         // Lines. Hairlines carry the structure, so they stay quiet.
-        static let border = Color(hex: 0x202326)        // ink-700
-        static let borderStrong = Color(hex: 0x2B2F32)  // ink-600
+        static let border = Color.sdAdaptive(0x202326, highContrast: 0x666C72)        // ink-700
+        static let borderStrong = Color.sdAdaptive(0x2B2F32, highContrast: 0x7A8086)  // ink-600
         /// A focused field or the selected option.
         static let borderFocus = Color(hex: 0xF2F1ED).opacity(0.42)
 
@@ -226,6 +230,15 @@ enum SD {
 }
 
 extension Color {
+    /// A colour with a stronger variant for Increase Contrast, resolved by the
+    /// system per trait collection, so every existing use of the token adapts
+    /// with no change at the call site.
+    static func sdAdaptive(_ normal: UInt32, highContrast: UInt32) -> Color {
+        Color(UIColor { traits in
+            UIColor(Color(hex: traits.accessibilityContrast == .high ? highContrast : normal))
+        })
+    }
+
     init(hex: UInt32) {
         self.init(
             red: Double((hex >> 16) & 0xFF) / 255,

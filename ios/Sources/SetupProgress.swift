@@ -79,7 +79,7 @@ struct SetupProgressView: View {
             // Bone, not green: each step is something the device reported,
             // and green is kept for "the device is working".
             Image(systemName: "checkmark")
-                .font(.system(size: 9, weight: .bold))
+                .sdScaledFont(9, relativeTo: .caption, weight: .bold)
                 .foregroundStyle(SD.Colors.textOnAccent)
                 .frame(width: 16, height: 16)
                 .background(Circle().fill(SD.Colors.textSecondary))

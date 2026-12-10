@@ -246,7 +246,7 @@ struct AIConfigureView: View {
         Button { prompt = suggestion.text } label: {
             HStack(alignment: .firstTextBaseline, spacing: SD.Space.sm) {
                 Image(systemName: refused ? "nosign" : "arrow.turn.down.right")
-                    .font(.system(size: 11, weight: .medium))
+                    .sdScaledFont(11, relativeTo: .caption, weight: .medium)
                     .foregroundStyle(refused ? SD.Colors.warning : SD.Colors.textTertiary)
                     .frame(width: 14)
                     .accessibilityHidden(true)
@@ -516,7 +516,7 @@ struct AIConfigureView: View {
             ForEach(items) { item in
                 HStack(alignment: .firstTextBaseline, spacing: SD.Space.sm) {
                     Image(systemName: "nosign")
-                        .font(.system(size: 12, weight: .medium))
+                        .sdScaledFont(12, relativeTo: .caption, weight: .medium)
                         .foregroundStyle(SD.Colors.warning)
                         .frame(width: 16)
                         .accessibilityHidden(true)
@@ -1002,7 +1002,7 @@ struct JupiterPhaseStrip: View {
         switch state {
         case .done:
             Image(systemName: "checkmark")
-                .font(.system(size: 8, weight: .bold))
+                .sdScaledFont(8, relativeTo: .caption, weight: .bold)
                 .foregroundStyle(SD.Colors.textOnAccent)
                 .frame(width: 14, height: 14)
                 .background(Circle().fill(phase == .running ? SD.Colors.success : SD.Colors.textSecondary))
@@ -1017,7 +1017,7 @@ struct JupiterPhaseStrip: View {
                 .frame(width: 14, height: 14)
         case .failed:
             Image(systemName: "xmark")
-                .font(.system(size: 8, weight: .bold))
+                .sdScaledFont(8, relativeTo: .caption, weight: .bold)
                 .foregroundStyle(SD.Colors.textOnAccent)
                 .frame(width: 14, height: 14)
                 .background(Circle().fill(SD.Colors.danger))

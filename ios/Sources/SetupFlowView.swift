@@ -213,7 +213,7 @@ struct SetupFlowView: View {
     private func headline(_ title: String, _ detail: String?, symbol: String, tone: Tone) -> some View {
         VStack(alignment: .leading, spacing: SD.Space.sm) {
             Image(systemName: symbol)
-                .font(.system(size: 20, weight: .regular))
+                .sdScaledFont(20, relativeTo: .title3, weight: .regular)
                 .foregroundStyle(toneColor(tone))
                 .frame(width: 48, height: 48)
                 .background(
@@ -473,7 +473,7 @@ struct SetupFlowView: View {
     private func hint(_ symbol: String, _ text: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: SD.Space.sm) {
             Image(systemName: symbol)
-                .font(.system(size: 12, weight: .medium))
+                .sdScaledFont(12, relativeTo: .caption, weight: .medium)
                 .foregroundStyle(SD.Colors.textTertiary)
                 .frame(width: 16)
                 .accessibilityHidden(true)

@@ -287,7 +287,7 @@ struct DevicesView: View {
     private func headerButton(_ icon: String, label: String, id: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: icon)
-                .font(.system(size: 14, weight: .medium))
+                .sdScaledFont(14, relativeTo: .subheadline, weight: .medium)
                 .foregroundStyle(SD.Colors.textPrimary)
                 .frame(width: 38, height: 38)
                 .background(Circle().fill(SD.Colors.surfaceRaised))
@@ -503,7 +503,7 @@ struct DeviceCard: View {
                 }
                 Spacer(minLength: SD.Space.xs)
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 13, weight: .semibold))
+                    .sdScaledFont(13, relativeTo: .footnote, weight: .semibold)
                     .foregroundStyle(SD.Colors.textSecondary)
                     .accessibilityHidden(true)
             }
@@ -523,7 +523,7 @@ struct DeviceCard: View {
             RadialGradient(colors: [Color.white.opacity(live ? 0.05 : 0.02), .clear],
                            center: .center, startRadius: 4, endRadius: 240)
             Image(systemName: modeIcon)
-                .font(.system(size: 30, weight: .ultraLight))
+                .sdScaledFont(30, relativeTo: .largeTitle, weight: .ultraLight)
                 .foregroundStyle(live ? SD.Colors.textSecondary : SD.Colors.textTertiary)
                 .accessibilityHidden(true)
             VStack {

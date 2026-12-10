@@ -165,7 +165,7 @@ struct PresetDetailView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: SD.Space.sm) {
             Image(systemName: Preset.icon(for: preset.id))
-                .font(.system(size: 22, weight: .regular))
+                .sdScaledFont(22, relativeTo: .title2, weight: .regular)
                 .foregroundStyle(SD.Colors.textPrimary)
                 .frame(width: 52, height: 52)
                 .background(
@@ -259,7 +259,7 @@ struct PresetDetailView: View {
         let kind = presentation?.phase.instrumentKind ?? .unknown
         return HStack(alignment: .firstTextBaseline, spacing: SD.Space.xs) {
             Image(systemName: InstrumentState.symbol(kind))
-                .font(.system(size: 15, weight: .medium))
+                .sdScaledFont(15, relativeTo: .subheadline, weight: .medium)
                 .foregroundStyle(kind.tint)
             VStack(alignment: .leading, spacing: 2) {
                 Text(label)

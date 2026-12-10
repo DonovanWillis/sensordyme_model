@@ -156,7 +156,7 @@ struct CameraViewport: View {
             if source.hasPicture {
                 Button(action: onExpand) {
                     Image(systemName: "arrow.up.left.and.arrow.down.right")
-                        .font(.system(size: 13, weight: .semibold))
+                        .sdScaledFont(13, relativeTo: .footnote, weight: .semibold)
                         .foregroundStyle(SD.Colors.textPrimary)
                         .frame(width: 36, height: 36)
                         .background(Circle().fill(Color.black.opacity(0.6)))
@@ -220,7 +220,7 @@ struct ViewportMessage: View {
             }
             VStack(spacing: SD.Space.xs) {
                 Image(systemName: symbol)
-                    .font(.system(size: 22, weight: .light))
+                    .sdScaledFont(22, relativeTo: .title2, weight: .light)
                     .foregroundStyle(SD.Colors.textTertiary)
                     .accessibilityHidden(true)
                 Text(copy.headline)
@@ -378,7 +378,7 @@ struct LiveCameraView: View {
             Spacer()
             Button { dismiss() } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 14, weight: .semibold))
+                    .sdScaledFont(14, relativeTo: .subheadline, weight: .semibold)
                     .foregroundStyle(SD.Colors.textPrimary)
                     .frame(width: 40, height: 40)
                     .sdFloatingSurface(Circle(), shadow: false)

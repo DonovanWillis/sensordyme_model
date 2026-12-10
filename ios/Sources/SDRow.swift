@@ -57,7 +57,7 @@ struct NetworkRow: View {
         Button(action: action) {
             HStack(spacing: SD.Space.sm) {
                 Image(systemName: symbol)
-                    .font(.system(size: 18))
+                    .sdScaledFont(18, relativeTo: .title3)
                     .foregroundStyle(isSelected ? SD.Colors.accent : SD.Colors.textSecondary)
                     .frame(width: 24)
 
@@ -80,7 +80,7 @@ struct NetworkRow: View {
                         .foregroundStyle(SD.Colors.textTertiary)
                 }
                 Image(systemName: isSelected ? "checkmark.circle.fill" : "chevron.right")
-                    .font(.system(size: isSelected ? 18 : 13, weight: .semibold))
+                    .sdScaledFont(isSelected ? 18 : 13, relativeTo: .title3, weight: .semibold)
                     .foregroundStyle(isSelected ? SD.Colors.accent : SD.Colors.textTertiary)
             }
         }
@@ -109,7 +109,7 @@ struct DeviceRow: View {
         Button(action: action) {
             HStack(spacing: SD.Space.sm) {
                 Image(systemName: "sensor.tag.radiowaves.forward")
-                    .font(.system(size: 18))
+                    .sdScaledFont(18, relativeTo: .title3)
                     .foregroundStyle(SD.Colors.accent)
                     .frame(width: 24)
                 VStack(alignment: .leading, spacing: 1) {
@@ -122,7 +122,7 @@ struct DeviceRow: View {
                 }
                 Spacer(minLength: SD.Space.xs)
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 13, weight: .semibold))
+                    .sdScaledFont(13, relativeTo: .footnote, weight: .semibold)
                     .foregroundStyle(SD.Colors.textTertiary)
             }
         }

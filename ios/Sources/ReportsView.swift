@@ -112,7 +112,7 @@ struct ReportsView: View {
                     .stroke(SD.Colors.accent, style: StrokeStyle(lineWidth: 10, lineCap: .round))
                     .rotationEffect(.degrees(-90))
                 Text("\(report.safetyScore)")
-                    .font(.system(size: 34, weight: .heavy, design: .rounded))
+                    .sdScaledFont(34, relativeTo: .largeTitle, weight: .heavy, design: .rounded)
             }
             .frame(width: 110, height: 110)
 

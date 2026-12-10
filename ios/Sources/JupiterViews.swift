@@ -157,7 +157,7 @@ struct JupiterDock: View {
                     .accessibilityIdentifier("jupiter.input")
                 Button(action: submit) {
                     Image(systemName: "arrow.up")
-                        .font(.system(size: 14, weight: .semibold))
+                        .sdScaledFont(14, relativeTo: .subheadline, weight: .semibold)
                         .foregroundStyle(canSubmit ? SD.Colors.textOnAccent : SD.Colors.textTertiary)
                         .frame(width: 32, height: 32)
                         .background(Circle().fill(canSubmit ? SD.Colors.accent : Color.white.opacity(0.08)))

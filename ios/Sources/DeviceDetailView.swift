@@ -249,7 +249,7 @@ struct DeviceDetailView: View {
                     }
                 } label: {
                     Image(systemName: "ellipsis")
-                        .font(.system(size: 15, weight: .semibold))
+                        .sdScaledFont(15, relativeTo: .subheadline, weight: .semibold)
                         .foregroundStyle(SD.Colors.textPrimary)
                         .frame(width: 44, height: 44)  // the minimum touch target
                         .contentShape(Rectangle())
@@ -562,7 +562,7 @@ struct DeviceDetailView: View {
     private func readout(_ state: InstrumentState, wraps: Bool) -> some View {
         HStack(spacing: SD.Space.xs) {
             Image(systemName: state.symbol)
-                .font(.system(size: 19, weight: .medium))
+                .sdScaledFont(19, relativeTo: .title3, weight: .medium)
                 .foregroundStyle(readoutTint(state.kind))
                 .contentTransition(.symbolEffect(.replace))
                 .symbolEffect(.bounce, value: readyAck)
@@ -627,7 +627,7 @@ struct DeviceDetailView: View {
                         Image(systemName: Preset.icon(for: activeBase))
                     }
                 }
-                .font(.system(size: 17, weight: .regular))
+                .sdScaledFont(17, relativeTo: .body, weight: .regular)
                 .foregroundStyle(SD.Colors.textPrimary)
                 .frame(width: 40, height: 40)
                 .background(RoundedRectangle(cornerRadius: SD.Radius.md, style: .continuous).fill(SD.Colors.surfaceRaised))
@@ -814,7 +814,7 @@ struct DeviceDetailView: View {
                     }
                     Spacer(minLength: SD.Space.xs)
                     Image(systemName: "chevron.down")
-                        .font(.system(size: 13, weight: .semibold))
+                        .sdScaledFont(13, relativeTo: .footnote, weight: .semibold)
                         .foregroundStyle(SD.Colors.textTertiary)
                         .rotationEffect(.degrees(showHealth ? 180 : 0))
                 }
@@ -1011,7 +1011,7 @@ struct DeviceDetailView: View {
         if let component {
             HStack(spacing: SD.Space.sm) {
                 Image(systemName: systemImage)
-                    .font(.system(size: 14))
+                    .sdScaledFont(14, relativeTo: .subheadline)
                     .frame(width: 22)
                     .foregroundStyle(SD.Colors.textTertiary)
                 VStack(alignment: .leading, spacing: 1) {
@@ -1564,7 +1564,7 @@ struct DeviceDetailView: View {
     private func advancedButton(_ preset: CatalogPreset) -> some View {
         Button { presetSheet = preset } label: {
             Image(systemName: "slider.horizontal.3")
-                .font(.system(size: 15))
+                .sdScaledFont(15, relativeTo: .subheadline)
                 .foregroundStyle(SD.Colors.textSecondary)
                 .frame(width: 44, height: 44)  // the minimum touch target
                 .contentShape(Rectangle())
@@ -1615,7 +1615,7 @@ struct DeviceDetailView: View {
     private func modeGlyph(_ id: String, active: Bool, unavailable: Bool) -> some View {
         let color = active ? SD.Colors.textPrimary : (unavailable ? SD.Colors.textTertiary : SD.Colors.textSecondary)
         return Image(systemName: Preset.icon(for: id))
-            .font(.system(size: 15, weight: .regular))
+            .sdScaledFont(15, relativeTo: .subheadline, weight: .regular)
             .foregroundStyle(color)
             .frame(width: 28)
             .accessibilityHidden(true)
@@ -1790,7 +1790,7 @@ struct DeviceDetailView: View {
                         .tint(resume ? SD.Colors.textOnAccent : SD.Colors.textPrimary)
                 } else {
                     Image(systemName: resume ? "play.fill" : "pause.fill")
-                        .font(.system(size: 11, weight: .bold))
+                        .sdScaledFont(11, relativeTo: .caption, weight: .bold)
                 }
                 Text(title)
                     .font(SD.Typography.label.weight(.semibold))

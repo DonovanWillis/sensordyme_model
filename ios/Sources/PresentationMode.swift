@@ -41,7 +41,7 @@ private struct PresentationAlertBanner: View {
                 : (panel.why?.text ?? fallback)
             HStack(alignment: .top, spacing: SD.Space.sm) {
                 Image(systemName: "bell.badge.fill")
-                    .font(.system(size: 17, weight: .semibold))
+                    .sdScaledFont(17, relativeTo: .body, weight: .semibold)
                     .foregroundStyle(SD.Colors.danger)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
@@ -172,7 +172,7 @@ struct PresentationModeView: View {
         HStack(alignment: .center, spacing: SD.Space.sm) {
             Button { dismiss() } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 14, weight: .semibold))
+                    .sdScaledFont(14, relativeTo: .subheadline, weight: .semibold)
                     .foregroundStyle(SD.Colors.textPrimary)
                     .frame(width: 40, height: 40)
                     .sdFloatingSurface(Circle(), shadow: false)
@@ -186,7 +186,7 @@ struct PresentationModeView: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Image(systemName: Preset.icon(for: Preset.split(content.activePreset).base))
-                        .font(.system(size: 13, weight: .semibold))
+                        .sdScaledFont(13, relativeTo: .footnote, weight: .semibold)
                         .foregroundStyle(SD.Colors.textSecondary)
                         .accessibilityHidden(true)
                     Text(content.modeTitle)
@@ -384,7 +384,7 @@ struct PresentationModeView: View {
                     ProgressView().controlSize(.mini).tint(SD.Colors.textPrimary)
                 } else if option.selected {
                     Image(systemName: "checkmark")
-                        .font(.system(size: 11, weight: .bold))
+                        .sdScaledFont(11, relativeTo: .caption, weight: .bold)
                 }
                 Text(option.short)
                     .font(SD.Typography.label.weight(.semibold))

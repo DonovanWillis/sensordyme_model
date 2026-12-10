@@ -80,7 +80,7 @@ struct OrynNavBrand: View {
         HStack(spacing: 8) {
             OrynMark(height: 15)
             Text("ORYN EDGE")
-                .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                .sdScaledFont(12, relativeTo: .caption, weight: .semibold, design: .monospaced)
                 .kerning(2)
                 .foregroundStyle(SD.Colors.textPrimary)
         }
@@ -104,7 +104,7 @@ struct OrynFieldChrome<Field: View>: View {
         HStack(spacing: SD.Space.sm) {
             if let icon {
                 Image(systemName: icon)
-                    .font(.system(size: 14, weight: .regular))
+                    .sdScaledFont(14, relativeTo: .subheadline, weight: .regular)
                     .foregroundStyle(focused ? SD.Colors.textPrimary : SD.Colors.textDisabled)
                     .frame(width: 18)
             }
@@ -194,7 +194,7 @@ struct AskJupiterBar: View {
                     } else {
                         Button(action: submit) {
                             Image(systemName: "arrow.up")
-                                .font(.system(size: 14, weight: .semibold))
+                                .sdScaledFont(14, relativeTo: .subheadline, weight: .semibold)
                                 .foregroundStyle(canSubmit ? SD.Colors.textOnAccent : SD.Colors.textDisabled)
                                 .frame(width: 30, height: 30)
                                 .background(
@@ -261,7 +261,7 @@ struct OrynNavRow: View {
     var body: some View {
         HStack(spacing: SD.Space.sm) {
             Image(systemName: icon)
-                .font(.system(size: 14, weight: .regular))
+                .sdScaledFont(14, relativeTo: .subheadline, weight: .regular)
                 .foregroundStyle(SD.Colors.textSecondary)
                 .frame(width: 32, height: 32)
                 .background(
@@ -291,7 +291,7 @@ struct OrynNavRow: View {
             }
             if showsChevron {
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 12, weight: .semibold))
+                    .sdScaledFont(12, relativeTo: .caption, weight: .semibold)
                     .foregroundStyle(SD.Colors.textDisabled)
             }
         }

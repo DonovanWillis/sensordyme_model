@@ -62,7 +62,7 @@ struct LocalDeviceCard: View {
     var body: some View {
         HStack(alignment: .top, spacing: SD.Space.sm) {
             Image(systemName: "video")
-                .font(.system(size: 18, weight: .light))
+                .sdScaledFont(18, relativeTo: .title3, weight: .light)
                 .foregroundStyle(TrustedDevices.isLive(presence) ? SD.Colors.textSecondary : SD.Colors.textTertiary)
                 .frame(width: 40, height: 40)
                 .background(RoundedRectangle(cornerRadius: SD.Radius.md, style: .continuous).fill(SD.Colors.canvas))
@@ -88,7 +88,7 @@ struct LocalDeviceCard: View {
             }
             Spacer(minLength: SD.Space.xs)
             Image(systemName: "chevron.right")
-                .font(.system(size: 13, weight: .semibold))
+                .sdScaledFont(13, relativeTo: .footnote, weight: .semibold)
                 .foregroundStyle(SD.Colors.textSecondary)
                 .accessibilityHidden(true)
         }
@@ -387,7 +387,7 @@ struct LocalDeviceView: View {
                 HStack(spacing: 6) {
                     if busy { ProgressView().controlSize(.small) }
                     Image(systemName: stopped ? "play.fill" : "pause.fill")
-                        .font(.system(size: 11, weight: .bold))
+                        .sdScaledFont(11, relativeTo: .caption, weight: .bold)
                         .accessibilityHidden(true)
                     Text(busy ? (stopped ? "Resuming…" : "Stopping…") : (stopped ? "Resume" : "Stop"))
                 }

@@ -130,7 +130,7 @@ struct AuthView: View {
                         if wasFocused { focus = .password }
                     } label: {
                         Image(systemName: revealPassword ? "eye.slash" : "eye")
-                            .font(.system(size: 14))
+                            .sdScaledFont(14, relativeTo: .subheadline)
                             .foregroundStyle(SD.Colors.textTertiary)
                             .frame(width: 32, height: 32)
                             .contentShape(Rectangle())

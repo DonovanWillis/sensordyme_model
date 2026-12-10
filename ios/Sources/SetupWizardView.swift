@@ -133,7 +133,7 @@ struct SetupWizardView: View {
     private func stepBody(icon: String, title: String, text: String) -> some View {
         VStack(alignment: .leading, spacing: SD.Space.md) {
             Image(systemName: icon)
-                .font(.system(size: 24, weight: .regular))
+                .sdScaledFont(24, relativeTo: .title, weight: .regular)
                 .foregroundStyle(SD.Colors.textPrimary)
                 .frame(width: 60, height: 60)
                 .background(
@@ -304,7 +304,7 @@ struct SetupWizardView: View {
     private var doneStep: some View {
         VStack(alignment: .leading, spacing: SD.Space.md) {
             Image(systemName: "checkmark")
-                .font(.system(size: 24, weight: .semibold))
+                .sdScaledFont(24, relativeTo: .title, weight: .semibold)
                 .foregroundStyle(SD.Colors.textPrimary)
                 .frame(width: 60, height: 60)
                 .background(
