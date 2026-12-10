@@ -418,3 +418,20 @@ install on x86/macOS), and writes `install_verification.{json,md}` with a
 PASS/FAIL per step, honestly labelled. What stays hardware-only is §8.
 
 Tests: `tests/test_m85_package_transfer.py` (in `make verify-release`).
+
+## Known supply-chain risk: `mediapipe==0.10.14` is no longer on PyPI
+
+Found 2026-12-09. PyPI serves no files for `mediapipe 0.10.14` any more (the only
+cp311 macOS wheel left is 0.10.21; nothing close is served for linux aarch64).
+`requirements-device.txt`, `requirements-device.lock` and `requirements.txt` all pin it, so:
+
+* **A fresh install fails**: a new Mac dev environment, a rebuilt Pi venv, or reprovisioning a
+  device with `setup_pi.sh` cannot resolve the pin. Existing installs are unaffected: the
+  package is already inside each release's `.venv`, and rollback re-points a symlink to an
+  existing release.
+* **A version bump is not a drop-in fix.** The code uses the legacy `mp.solutions` API
+  (`modules/driver_attention_*.py`, `core/model_registry.py`), which newer releases drop.
+  Moving to the MediaPipe Tasks API is a real port and needs re-validation of the face and hand paths.
+* **Mitigation until then:** keep a copy of the exact installed package (macOS arm64 cp311 and
+  linux aarch64 cp311) outside the repo, and do not delete old release directories on a device
+  that cannot reach one. Treat "reprovision from scratch" as blocked until the pin is resolved.
