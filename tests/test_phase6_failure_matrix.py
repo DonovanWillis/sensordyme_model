@@ -168,17 +168,22 @@ def test_a_stopped_capture_service_is_reported_as_failed():
 
 # --------------------------------------------------------------- configuration
 
-def test_a_stale_ai_override_is_detectable_without_running_the_device():
+def test_a_stale_ai_override_is_detectable_without_running_the_device(tmp_path, monkeypatch):
     """The Phase 5 failure, as a unit test.
 
     A rule set saved thirteen days earlier silently ran occupancy on a device
     configured for driver_attention. The detector for that condition must not
     require a running service to notice.
+
+    Runs against a temporary repo root, never the real data/monitoring.json: it
+    used to write and "restore" the live file, which an interrupted run (or two
+    test workers at once) would leave holding this fake override.
     """
     preflight = _load_preflight()
+    monkeypatch.setattr(preflight, "REPO", tmp_path)
 
-    saved = REPO / "data" / "monitoring.json"
-    original = saved.read_text() if saved.exists() else None
+    saved = tmp_path / "data" / "monitoring.json"
+    original = None
     try:
         saved.parent.mkdir(parents=True, exist_ok=True)
         saved.write_text(json.dumps({
