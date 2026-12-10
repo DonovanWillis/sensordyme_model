@@ -45,6 +45,18 @@ alert output played. A stored event is evidence of a detection and nothing more.
   that is still live is a new episode. The device really alerted again, so the
   event is stored and may notify (subject to the 20 s cooldown). This is
   deliberate M0.1 semantics, not a duplicate.
+* **Priority events bypass the ordinary cooldown** (`cloud/notify.py`
+  `classify_priority`, mirrored in `ios/Sources/NotificationPolicy.swift`,
+  one shared table `tests/fixtures/notification_priority_cases.json`). Only a
+  `loud`, non-simulated, non-experimental event whose type AND producing module
+  (`model.module`) match, with confidence in [0.55, 1]:
+  `fall` from `fall_detection`, and `zone_violation` from `occupancy` (the
+  security_monitoring module). Each occurrence (its device `episode`, else its
+  `event_key`) notifies at most once; one camera gets one bypass per type per
+  20 s window, after which repeats fall back to the ordinary cooldown (held and
+  counted, never dropped). `choking_hazard` (PARTIAL in `core/taxonomy.py`) and
+  `unusual_stillness` (low motion only) are deliberately excluded. A
+  camera-direct (local) row has no model identity, so it is never priority.
 
 ## 3. Time: what the device says vs. what is true
 

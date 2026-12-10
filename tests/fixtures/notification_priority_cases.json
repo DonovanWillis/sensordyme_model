@@ -1,0 +1,31 @@
+{
+  "_comment": "Shared by tests/test_notification_priority.py (cloud/notify.py) and ios/Tests/NotificationPolicyTests.swift (ios/Sources/NotificationPolicy.swift). Both implementations must classify every case identically: this file IS the parity contract. Fields mirror one stored event row: type, severity, confidence (null = no graded evidence), module (model.module, the module that produced it), simulated, experimental. `priority` is the expected answer.",
+  "cases": [
+    {"name": "a confirmed fall (measured drop)", "type": "fall", "severity": "loud", "confidence": 0.8, "module": "fall_detection", "simulated": false, "experimental": false, "priority": true},
+    {"name": "a confirmed fall at the module's own floor (recovery-inferred, no posture)", "type": "fall", "severity": "loud", "confidence": 0.55, "module": "fall_detection", "simulated": false, "experimental": false, "priority": true},
+    {"name": "a fall below the fall module's confidence floor", "type": "fall", "severity": "loud", "confidence": 0.54, "module": "fall_detection", "simulated": false, "experimental": false, "priority": false},
+    {"name": "a fall with no graded confidence", "type": "fall", "severity": "loud", "confidence": null, "module": "fall_detection", "simulated": false, "experimental": false, "priority": false},
+    {"name": "a fall stored as soft (older firmware tagging)", "type": "fall", "severity": "soft", "confidence": 0.8, "module": "fall_detection", "simulated": false, "experimental": false, "priority": false},
+    {"name": "a simulated fall (rehearsal)", "type": "fall", "severity": "loud", "confidence": 0.8, "module": "fall_detection", "simulated": true, "experimental": false, "priority": false},
+    {"name": "a fall with no model identity (producer unknown)", "type": "fall", "severity": "loud", "confidence": 0.8, "module": null, "simulated": false, "experimental": false, "priority": false},
+    {"name": "a fall from a module that does not detect falls", "type": "fall", "severity": "loud", "confidence": 0.8, "module": "occupancy", "simulated": false, "experimental": false, "priority": false},
+    {"name": "a zone violation in security mode", "type": "zone_violation", "severity": "loud", "confidence": 0.85, "module": "occupancy", "simulated": false, "experimental": false, "priority": true},
+    {"name": "a zone violation in baby mode", "type": "zone_violation", "severity": "loud", "confidence": 0.85, "module": "baby_monitoring", "simulated": false, "experimental": false, "priority": false},
+    {"name": "a zone violation in elderly mode", "type": "zone_violation", "severity": "loud", "confidence": 0.85, "module": "fall_detection", "simulated": false, "experimental": false, "priority": false},
+    {"name": "a zone violation with no model identity (mode unknown)", "type": "zone_violation", "severity": "loud", "confidence": 0.85, "module": null, "simulated": false, "experimental": false, "priority": false},
+    {"name": "a security-mode zone violation with no confidence", "type": "zone_violation", "severity": "loud", "confidence": null, "module": "occupancy", "simulated": false, "experimental": false, "priority": false},
+    {"name": "a security-mode zone violation with low confidence", "type": "zone_violation", "severity": "loud", "confidence": 0.3, "module": "occupancy", "simulated": false, "experimental": false, "priority": false},
+    {"name": "choking_hazard is PARTIAL in core/taxonomy.py: excluded", "type": "choking_hazard", "severity": "loud", "confidence": 0.9, "module": "baby_monitoring", "simulated": false, "experimental": false, "priority": false},
+    {"name": "unusual_stillness is low motion only, not a confirmed safety event: excluded", "type": "unusual_stillness", "severity": "loud", "confidence": 0.8, "module": "fall_detection", "simulated": false, "experimental": false, "priority": false},
+    {"name": "an ordinary red alert (driver phone use)", "type": "phone_use", "severity": "loud", "confidence": 0.9, "module": "driver_attention", "simulated": false, "experimental": false, "priority": false},
+    {"name": "an ordinary red alert (drowsiness, a device critical_type)", "type": "drowsiness", "severity": "loud", "confidence": 0.95, "module": "driver_attention", "simulated": false, "experimental": false, "priority": false},
+    {"name": "an ordinary red alert (safe_zone_exit)", "type": "safe_zone_exit", "severity": "loud", "confidence": 0.85, "module": "baby_monitoring", "simulated": false, "experimental": false, "priority": false},
+    {"name": "an experimental observation named like a fall", "type": "fall", "severity": "loud", "confidence": 0.9, "module": "fall_detection", "simulated": false, "experimental": true, "priority": false},
+    {"name": "a near-miss label is not silently mapped", "type": "Fall", "severity": "loud", "confidence": 0.9, "module": "fall_detection", "simulated": false, "experimental": false, "priority": false},
+    {"name": "fall_resolved is not a fall", "type": "fall_resolved", "severity": "loud", "confidence": 0.9, "module": "fall_detection", "simulated": false, "experimental": false, "priority": false},
+    {"name": "an empty type", "type": "", "severity": "loud", "confidence": 0.9, "module": "occupancy", "simulated": false, "experimental": false, "priority": false},
+    {"name": "a missing type", "type": null, "severity": "loud", "confidence": 0.9, "module": "occupancy", "simulated": false, "experimental": false, "priority": false},
+    {"name": "a confidence above 1 is invalid", "type": "fall", "severity": "loud", "confidence": 1.5, "module": "fall_detection", "simulated": false, "experimental": false, "priority": false},
+    {"name": "a negative confidence is invalid", "type": "zone_violation", "severity": "loud", "confidence": -0.2, "module": "occupancy", "simulated": false, "experimental": false, "priority": false}
+  ]
+}

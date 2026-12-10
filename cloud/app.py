@@ -50,7 +50,7 @@ from pydantic import BaseModel, Field
 
 from cloud import mdns
 from cloud.notify import COOLDOWN_S as NOTIFY_COOLDOWN_S
-from cloud.notify import gate
+from cloud.notify import classify_priority, gate
 from cloud.ratelimit import (
     AI_CONCURRENCY,
     AI_GLOBAL_CONCURRENCY,
@@ -5931,8 +5931,15 @@ def ingest(body: IngestBody, background_tasks: BackgroundTasks, request: Request
             # A rule set to "silent" asked not to interrupt anyone, so it must
             # not use up the account's cooldown either.
             continue
+        # A confirmed fall, or a zone violation in security mode, is not held
+        # back by the ordinary cooldown (cloud/notify.py classify_priority).
+        # Classified from the stored event itself -- its type, confidence,
+        # the module that produced it and its device episode -- never from
+        # the device's current mode, which may have changed since it queued.
+        priority = classify_priority(e, device["id"])
         send, held = gate.evaluate(
-            owner_id, str(e.get("severity", "")), source=str(e.get("source") or "module")
+            owner_id, str(e.get("severity", "")), source=str(e.get("source") or "module"),
+            priority=priority,
         )
         if not send:
             continue

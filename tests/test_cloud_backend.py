@@ -526,9 +526,9 @@ def test_a_notification_never_fires_for_an_event_that_was_not_stored(backend, mo
     evaluated_severities = []
     real_evaluate = app_module.gate.evaluate
 
-    def spying_evaluate(user_id, severity, source):
+    def spying_evaluate(user_id, severity, source, **kwargs):
         evaluated_severities.append(severity)
-        return real_evaluate(user_id, severity, source=source)
+        return real_evaluate(user_id, severity, source=source, **kwargs)
 
     monkeypatch.setattr(app_module.gate, "evaluate", spying_evaluate)
 

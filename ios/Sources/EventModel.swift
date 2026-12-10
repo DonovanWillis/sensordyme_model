@@ -129,6 +129,15 @@ struct EventItem: Codable, Identifiable, Hashable {
     /// An experimental observation: shown, never presented as an alert.
     var isExperimental: Bool { experimental == true }
 
+    /// Whether this may bypass the notification cooldown (a confirmed fall, a
+    /// zone violation in security mode): NotificationPolicy.priorityClaim.
+    func priorityClaim(deviceID: Int) -> NotificationPolicy.PriorityClaim? {
+        NotificationPolicy.priorityClaim(
+            type: type, severity: severity, confidence: confidence, module: model?.module,
+            simulated: isSimulated, experimental: isExperimental,
+            deviceID: deviceID, episode: alert?.episode, eventKey: eventKey)
+    }
+
     /// How far the device's clock was from when the event really happened, in
     /// seconds (positive: the device clock was ahead), when that was 2 minutes
     /// or more and the backend could tell -- i.e. not when the device clock was

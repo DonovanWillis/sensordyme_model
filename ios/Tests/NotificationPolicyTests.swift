@@ -160,5 +160,120 @@ check(NotificationRouting.message(.deviceNotOnAccount)?.contains("no longer on t
       "the reason is said in words")
 check(NotificationRouting.message(.open(3)) == nil, "nothing to say when it opens")
 
+// ------------------------------------------- priority events (owner's brief)
+// A confirmed fall, or a zone violation in security mode, is not held back by
+// the ordinary 20 s cooldown; every other red alert still is. Mirrors
+// cloud/notify.py, and is checked against the SAME table the backend tests use.
+print("\npriority classification matches the backend's table (tests/fixtures/notification_priority_cases.json):")
+do {
+    struct Case: Decodable {
+        let name: String; let type: String?; let severity: String; let confidence: Double?
+        let module: String?; let simulated: Bool; let experimental: Bool; let priority: Bool
+    }
+    struct Table: Decodable { let cases: [Case] }
+    let url = URL(fileURLWithPath: "tests/fixtures/notification_priority_cases.json")
+    if let data = try? Data(contentsOf: url), let table = try? JSONDecoder().decode(Table.self, from: data) {
+        check(table.cases.count >= 20, "the shared table loaded (\(table.cases.count) cases)")
+        for c in table.cases {
+            let claim = NotificationPolicy.priorityClaim(
+                type: c.type, severity: c.severity, confidence: c.confidence, module: c.module,
+                simulated: c.simulated, experimental: c.experimental,
+                deviceID: 7, episode: nil, eventKey: "k1")
+            check((claim != nil) == c.priority, "parity: \(c.name) -> \(c.priority ? "priority" : "ordinary")")
+        }
+    } else {
+        check(false, "the shared parity table must be readable from the repo root (run via ios/Tests/run.sh)")
+    }
+}
+
+func claim(_ type: String = "fall", module: String = "fall_detection", device: Int = 7,
+           key: String? = "k1", episode: String? = nil) -> NotificationPolicy.PriorityClaim? {
+    NotificationPolicy.priorityClaim(type: type, severity: "loud", confidence: 0.85, module: module,
+                                     simulated: false, experimental: false,
+                                     deviceID: device, episode: episode, eventKey: key)
+}
+
+print("\npriority identity:")
+check(claim(key: nil, episode: nil) == nil, "no event key and no episode: nothing proves it is distinct, no bypass")
+check(claim(key: "a", episode: "ep")?.identity == claim(key: "b", episode: "ep")?.identity,
+      "one device episode is one occurrence, whatever key re-records it")
+check(claim(key: "a")?.identity != claim(key: "b")?.identity, "distinct keys are distinct occurrences")
+check(claim(device: 1)?.scope != claim(device: 2)?.scope, "the bypass scope is per camera")
+check(claim("fall")?.scope != claim("zone_violation", module: "occupancy")?.scope, "and per type")
+
+/// The notifier's sequence, exactly as Notifications.swift runs it.
+struct Notifier {
+    var ledger = NotificationPolicy.PriorityLedger()
+    var lastNotifiedAt: Date?
+    var held = 0
+    mutating func offer(at offset: TimeInterval, _ c: NotificationPolicy.PriorityClaim? = nil) -> Bool {
+        let now = t0.addingTimeInterval(offset)
+        let decision = NotificationPolicy.decide(
+            isCritical: true, alreadySeen: c.map(ledger.hasSeen) ?? false, now: now,
+            lastNotifiedAt: lastNotifiedAt, cooldown: cooldown,
+            isPriority: c != nil, lastPriorityAt: c.flatMap(ledger.lastBypass))
+        switch decision {
+        case .notify:
+            lastNotifiedAt = now
+            if let c { ledger.record(c, at: now, cooldown: cooldown) }
+            return true
+        case .suppress(.withinCooldown): held += 1; return false
+        case .suppress: return false
+        }
+    }
+}
+
+print("\nthe gate (same sequences as tests/test_notification_priority.py):")
+do {
+    var n = Notifier()
+    check(n.offer(at: 0), "an ordinary red alert notifies")
+    check(n.offer(at: 3, claim(key: "a")), "a fall 3 s later is NOT held back by the cooldown")
+}
+do {
+    var n = Notifier()
+    check(n.offer(at: 0, claim("fall", device: 1, key: "a")), "fall on camera 1")
+    check(n.offer(at: 2, claim("zone_violation", module: "occupancy", device: 2, key: "b")),
+          "a security breach on camera 2, 2 s later, also notifies")
+    check(n.offer(at: 4, claim("zone_violation", module: "occupancy", device: 1, key: "c")),
+          "a breach on camera 1, 4 s later, also notifies (other type)")
+}
+do {
+    var n = Notifier()
+    check(n.offer(at: 0, claim(key: "a")), "a fall notifies")
+    check(!n.offer(at: 1, claim(key: "a")), "the same fall again does not")
+    check(!n.offer(at: 500, claim(key: "a")), "not even long after the cooldown")
+    check(n.held == 0, "and a repeat is not counted as 'one more'")
+}
+do {
+    var n = Notifier()
+    var sent: [Bool] = []
+    for t in stride(from: 0, to: 20, by: 2) {
+        sent.append(n.offer(at: TimeInterval(t), claim("zone_violation", module: "occupancy", device: 1, key: "k\(t)")))
+    }
+    check(sent == [true] + Array(repeating: false, count: 9),
+          "one camera re-firing every 2 s: one immediate notification, the rest held (no flood)")
+    check(n.held == 9, "and all nine are counted, not dropped")
+}
+do {
+    var n = Notifier()
+    check(n.offer(at: 0, claim(key: "a")), "a fall")
+    check(!n.offer(at: 5), "an ordinary alert right after waits for the cooldown")
+    check(n.offer(at: 21, claim(key: "b")), "the same camera may bypass again after the window")
+}
+do {
+    var n = Notifier()
+    check(n.offer(at: 0), "flood regression: the first ordinary red alert")
+    var more = 0
+    for t in 1..<20 where n.offer(at: TimeInterval(t)) { more += 1 }
+    check(more == 0, "ordinary red alerts inside 20 s stay held (the ~960-pushes bug stays fixed)")
+}
+do {
+    var ledger = NotificationPolicy.PriorityLedger()
+    for i in 0..<2000 {
+        if let c = claim(key: "k\(i)") { ledger.record(c, at: t0.addingTimeInterval(TimeInterval(i * 30)), cooldown: cooldown) }
+    }
+    check(ledger.identities.count <= NotificationPolicy.PriorityLedger.capacity, "remembered identities are bounded")
+}
+
 print("\n\(failures == 0 ? "PASSED" : "\(failures) FAILED")")
 exit(failures == 0 ? 0 : 1)

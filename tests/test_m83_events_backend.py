@@ -57,9 +57,9 @@ class _Stack:
         self.monkeypatch.setattr(self.app, "_notify", lambda owner, title, *a, **k: self.notified.append(title))
         real = self.app.gate.evaluate
 
-        def evaluate(user_id, severity, source="module"):
+        def evaluate(user_id, severity, source="module", **kwargs):
             self.considered.append(severity)
-            return real(user_id, severity, source=source)
+            return real(user_id, severity, source=source, **kwargs)
 
         self.monkeypatch.setattr(self.app.gate, "evaluate", evaluate)
 

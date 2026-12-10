@@ -28,7 +28,77 @@ import Foundation
 /// that back to a cooldown because pure identity dedup meant a burst of
 /// distinct alerts became a burst of notifications. This is the current,
 /// active policy — the cooldown is real and intentional, not a leftover.
+///
+/// PRIORITY EVENTS (owner's brief, 2026-12-10): a high-priority safety or
+/// security event is never held back by that ORDINARY cooldown. Exactly what
+/// cloud/notify.py does, checked against the same table
+/// (tests/fixtures/notification_priority_cases.json): a confirmed fall, and a
+/// zone violation from the security module. Each occurrence notifies once
+/// (`PriorityLedger`), and one camera gets one bypass per type per window, so
+/// a detector re-firing cannot become the flood again. Every other red alert
+/// keeps the 20-second cooldown.
 enum NotificationPolicy {
+    /// Event types that may bypass the cooldown, and the module that must have
+    /// produced each (the event's `model.module`). See cloud/notify.py
+    /// PRIORITY_SOURCES for the evidence, and for why choking_hazard (PARTIAL)
+    /// and unusual_stillness (low motion only) are excluded.
+    static let prioritySources: [String: String] = [
+        "fall": "fall_detection",
+        "zone_violation": "occupancy",
+    ]
+    /// The lowest confidence the fall module assigns a confirmed fall.
+    static let priorityMinConfidence = 0.55
+
+    /// Which occurrence a priority event is, and the (camera, type) scope its
+    /// bypass is limited within.
+    struct PriorityClaim: Equatable {
+        let identity: String
+        let scope: String
+    }
+
+    /// The event's priority claim, or nil for the ordinary cooldown. Fails
+    /// closed: anything missing, malformed or uncertain is ordinary, which
+    /// still notifies -- just not ahead of the cooldown.
+    static func priorityClaim(
+        type: String?, severity: String?, confidence: Double?, module: String?,
+        simulated: Bool, experimental: Bool,
+        deviceID: Int, episode: String?, eventKey: String?
+    ) -> PriorityClaim? {
+        guard let type, let source = prioritySources[type] else { return nil }
+        guard severity == "loud", !simulated, !experimental, module == source else { return nil }
+        guard let confidence, confidence.isFinite, confidence >= 0, confidence <= 1,
+              confidence >= priorityMinConfidence else { return nil }
+        let identity: String
+        if let episode, !episode.isEmpty {
+            identity = "\(deviceID)|episode|\(episode.prefix(128))"
+        } else if let eventKey, !eventKey.isEmpty {
+            identity = "\(deviceID)|key|\(eventKey.prefix(128))"
+        } else {
+            return nil  // nothing proves this is a distinct occurrence
+        }
+        return PriorityClaim(identity: identity, scope: "\(deviceID)|\(type)")
+    }
+
+    /// What has already been sent as a priority notification. In memory, like
+    /// the backend's: a cooldown is about the last few seconds.
+    struct PriorityLedger: Equatable {
+        static let capacity = 512
+        private(set) var identities: [String] = []
+        private(set) var scopeAt: [String: Date] = [:]
+
+        init() {}
+
+        func hasSeen(_ claim: PriorityClaim) -> Bool { identities.contains(claim.identity) }
+        func lastBypass(_ claim: PriorityClaim) -> Date? { scopeAt[claim.scope] }
+
+        mutating func record(_ claim: PriorityClaim, at now: Date, cooldown: TimeInterval) {
+            if !identities.contains(claim.identity) { identities.append(claim.identity) }
+            if identities.count > Self.capacity { identities.removeFirst(identities.count - Self.capacity) }
+            scopeAt = scopeAt.filter { now.timeIntervalSince($0.value) < cooldown }
+            scopeAt[claim.scope] = now
+        }
+    }
+
     enum Decision: Equatable {
         case notify
         /// Recorded, not notified — with the reason, so it can be shown.
@@ -47,7 +117,9 @@ enum NotificationPolicy {
         alreadySeen: Bool,
         now: Date,
         lastNotifiedAt: Date?,
-        cooldown: TimeInterval
+        cooldown: TimeInterval,
+        isPriority: Bool = false,
+        lastPriorityAt: Date? = nil
     ) -> Decision {
         if alreadySeen { return .suppress(.alreadySeen) }
         // Something the user explicitly configured always qualifies, whatever
@@ -55,6 +127,12 @@ enum NotificationPolicy {
         // This bypasses the severity filter only; the cooldown check below
         // still applies to a configured alert exactly as it does to any other.
         if !isCritical && !isConfigured { return .suppress(.notCritical) }
+        // A priority event (`priorityClaim`) is not held back by the ordinary
+        // cooldown -- unless this camera already bypassed for this type within
+        // the window, in which case the ordinary cooldown below decides.
+        if isPriority && isCritical {
+            if lastPriorityAt.map({ now.timeIntervalSince($0) >= cooldown }) ?? true { return .notify }
+        }
         if let last = lastNotifiedAt {
             let elapsed = now.timeIntervalSince(last)
             if elapsed < cooldown {

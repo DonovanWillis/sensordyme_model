@@ -43,9 +43,9 @@ class _Gate:
         self.considered: list[str] = []
         real = app.gate.evaluate
 
-        def evaluate(user_id, severity, source="module"):
+        def evaluate(user_id, severity, source="module", **kwargs):
             self.considered.append(severity)
-            return real(user_id, severity, source=source)
+            return real(user_id, severity, source=source, **kwargs)
 
         monkeypatch.setattr(app.gate, "evaluate", evaluate)
 

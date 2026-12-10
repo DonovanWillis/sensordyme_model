@@ -95,6 +95,11 @@ final class AlertNotifier: NSObject, ObservableObject {
     /// transport (the account or the camera directly). One banner per event_key:
     /// an alert shown while only the local link was up is not shown again when
     /// the account delivers it later, and the other way round.
+    /// Priority notifications already sent (NotificationPolicy.PriorityLedger):
+    /// one per occurrence, one bypass per camera and type per cooldown window.
+    /// In memory, like the backend's: it is about the last few seconds.
+    private var priorityLedger = NotificationPolicy.PriorityLedger()
+
     private static let announcedKeysKey = "announcedEventKeys"
     private var announcedKeys: SoundedEvents {
         get { SoundedEvents(UserDefaults.standard.stringArray(forKey: Self.announcedKeysKey) ?? []) }
@@ -183,18 +188,22 @@ final class AlertNotifier: NSObject, ObservableObject {
             // "not purely informational" quietly admitted both severities, and
             // on a real device that was 942 "loud" plus 608 "soft" in a day
             // from a driver-monitor doing exactly its job.
+            let claim = event.priorityClaim(deviceID: device.id)
             let decision = NotificationPolicy.decide(
                 isCritical: event.isCritical,
                 isConfigured: event.isConfigured,
-                alreadySeen: false,
+                alreadySeen: claim.map(priorityLedger.hasSeen) ?? false,
                 now: Date(),
                 lastNotifiedAt: lastNotifiedAt,
-                cooldown: Self.cooldown
+                cooldown: Self.cooldown,
+                isPriority: claim != nil,
+                lastPriorityAt: claim.flatMap(priorityLedger.lastBypass)
             )
             switch decision {
             case .notify:
                 toPost.append(event)
                 lastNotifiedAt = Date()
+                if let claim { priorityLedger.record(claim, at: Date(), cooldown: Self.cooldown) }
                 if let key = event.eventKey, !key.isEmpty { keys.insert(key) }
             case .suppress(.withinCooldown):
                 // Recorded, not interrupted. Already in the event history.
@@ -227,13 +236,19 @@ final class AlertNotifier: NSObject, ObservableObject {
         for event in events {
             guard !keys.contains(event.eventKey) else { continue }
             let item = LocalHistory.eventItem(event, fetchedAt: fetchedAt)
+            // A camera-direct row carries no model identity, so it cannot show
+            // which module produced it: no priority claim, the ordinary cooldown.
+            let claim = deviceID.flatMap { item.priorityClaim(deviceID: $0) }
             let decision = NotificationPolicy.decide(isCritical: item.isCritical, isConfigured: item.isConfigured,
-                                                     alreadySeen: false, now: Date(), lastNotifiedAt: lastNotifiedAt,
-                                                     cooldown: Self.cooldown)
+                                                     alreadySeen: claim.map(priorityLedger.hasSeen) ?? false,
+                                                     now: Date(), lastNotifiedAt: lastNotifiedAt,
+                                                     cooldown: Self.cooldown, isPriority: claim != nil,
+                                                     lastPriorityAt: claim.flatMap(priorityLedger.lastBypass))
             switch decision {
             case .notify:
                 toPost.append(event)
                 lastNotifiedAt = Date()
+                if let claim { priorityLedger.record(claim, at: Date(), cooldown: Self.cooldown) }
                 keys.insert(event.eventKey)
             case .suppress(.withinCooldown):
                 suppressedDuringCooldown += 1

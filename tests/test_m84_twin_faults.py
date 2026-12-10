@@ -171,8 +171,8 @@ def test_an_alert_whose_acknowledgement_is_lost_repeatedly_and_across_a_power_cu
     notified: list[str] = []
     real = app.gate.evaluate
 
-    def evaluate(user_id, severity, source="module"):
-        decision = real(user_id, severity, source=source)
+    def evaluate(user_id, severity, source="module", **kwargs):
+        decision = real(user_id, severity, source=source, **kwargs)
         notified.append(severity)
         return decision
 

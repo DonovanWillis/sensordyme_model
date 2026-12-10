@@ -37,7 +37,8 @@ from sim.local_client import PhoneKey
 REPO = Path(__file__).resolve().parents[1]
 VECTORS = REPO / "tests" / "local_access_vectors.json"
 SWIFT_TEST = REPO / "ios" / "Tests" / "LocalAccessTests.swift"
-SOURCES = ["LocalDeviceClient", "LocalAccess", "BLEProofOfPossession", "LocalEvents", "EventModel", "AlertSound"]
+SOURCES = ["LocalDeviceClient", "LocalAccess", "BLEProofOfPossession", "LocalEvents", "EventModel", "AlertSound",
+           "NotificationPolicy"]
 DEVICE_ID = "SD-1A2B3C4D"
 
 

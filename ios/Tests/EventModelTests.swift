@@ -1,6 +1,7 @@
 import Foundation
 
 // Standalone, run by ios/Tests/run.sh (concatenated with ios/Sources/EventModel.swift).
+// run.sh deps: NotificationPolicy
 //
 // The backend now records which exact model produced each event. These pin
 // the app's half of that contract: the JSON cloud/app.py returns decodes, and
