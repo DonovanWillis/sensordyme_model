@@ -54,6 +54,15 @@ repos:
   # ==========================================================================
   # Secrets and things that must never enter history
   # ==========================================================================
+  # Secret scan of what is being committed. The repository is PUBLIC: a key
+  # that reaches a commit is exposed even if a later commit removes it.
+  # Triaged false positives are fingerprinted in .gitleaksignore; anything
+  # new fails. Full-history scan: `make secrets-scan`.
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.30.1
+    hooks:
+      - id: gitleaks
+
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v6.0.0
     hooks:

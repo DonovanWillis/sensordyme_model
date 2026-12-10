@@ -1,7 +1,7 @@
 .PHONY: help dev dev-debug dev-max dev-openpilot dev-skinnemoen dev-dashsentinel \
         bench accuracy accuracy-dataset accuracy-gate report deploy deploy-preflight \
         deploy-adopt deploy-status deploy-rollback demo-check demo-cycle \
-        release-manifest release-verify verify-release \
+        release-manifest release-verify verify-release check-yanked secrets-scan \
         test test-cov test-ios lint lint-fix fmt-check typecheck audit check mutants \
         setup-dev hooks clean sim sim-backend sim-device sim-scenarios sim-e2e acceptance acceptance-full
 
@@ -203,6 +203,12 @@ audit: ## Audit the pinned dependencies for known CVEs
 	uvx --python 3.12 pip-audit@2.10.1 --progress-spinner=off \
 		-r requirements-device.txt -r requirements.txt \
 		-r cloud/requirements.txt -r requirements-dev.txt
+
+secrets-scan: ## Scan the whole git history for secrets (gitleaks, redacted; false positives in .gitleaksignore)
+	gitleaks git --redact --no-banner .
+
+check-yanked: ## Fail if an exact pin is yanked or gone from PyPI (online; pip-audit cannot see this)
+	$(VENV)/python scripts/check_yanked_pins.py
 
 test-ios: ## Run the Swift logic tests (ios/Tests). Needs a Mac with Swift.
 	@if command -v swift >/dev/null 2>&1; then \

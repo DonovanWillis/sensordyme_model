@@ -1,0 +1,22 @@
+# gitleaks false positives, triaged 2026-12-10 (docs/research/2026-12-10-DECISIONS.md).
+# Each is a test vector, a redaction canary, a placeholder token, an event id, or a
+# Swift type name (P256.Signing.PrivateKey in ios/Sources/LocalAccess.swift). None is
+# a credential. A NEW finding is not covered by these fingerprints and still fails.
+1406571ec09fce7b2180560ddbf2b4c1eaa6cb80:ios/Tests/BLEProofOfPossessionTests.swift:generic-api-key:49
+1406571ec09fce7b2180560ddbf2b4c1eaa6cb80:ios/Tests/BLEProofOfPossessionTests.swift:generic-api-key:55
+1406571ec09fce7b2180560ddbf2b4c1eaa6cb80:ios/Tests/BLEProofOfPossessionTests.swift:generic-api-key:67
+1406571ec09fce7b2180560ddbf2b4c1eaa6cb80:ios/Tests/BLEProofOfPossessionTests.swift:generic-api-key:73
+1f966bf7eba3941c9b5e99527d04f55330ce7fff:tests/test_claim_codes.py:generic-api-key:115
+1f966bf7eba3941c9b5e99527d04f55330ce7fff:tests/test_claim_codes.py:generic-api-key:117
+3e91ea05b22ddaecba997dd3d6f6c8a323d55994:tests/test_m6_security_device.py:generic-api-key:26
+b347de745ff9f10a297b557fe98566dfce1f5145:ios/Sources/LocalAccess.swift:generic-api-key:256
+b347de745ff9f10a297b557fe98566dfce1f5145:ios/Sources/LocalAccess.swift:generic-api-key:258
+c6188edc45a1528600ae9acd61cea20acbae5a0e:tests/ble_pop_vectors.json:generic-api-key:15
+c6188edc45a1528600ae9acd61cea20acbae5a0e:tests/ble_pop_vectors.json:generic-api-key:21
+c6188edc45a1528600ae9acd61cea20acbae5a0e:tests/ble_pop_vectors.json:generic-api-key:33
+c6188edc45a1528600ae9acd61cea20acbae5a0e:tests/ble_pop_vectors.json:generic-api-key:39
+e9560181a0d9573c9c613820beb7ee9f4b28d88e:tests/test_m6_security_uplink.py:generic-api-key:18
+f1034cb3b7347659b470f53d81a3dbfeb4e62f67:ios/Tests/EventModelTests.swift:generic-api-key:100
+f1034cb3b7347659b470f53d81a3dbfeb4e62f67:ios/Tests/EventModelTests.swift:generic-api-key:86
+f5a91894490e61a014db3177f151d9798cd252d1:tests/test_m11_collect_evidence.py:generic-api-key:21
+f5a91894490e61a014db3177f151d9798cd252d1:tests/test_m11_collect_evidence.py:generic-api-key:22

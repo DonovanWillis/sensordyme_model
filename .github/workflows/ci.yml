@@ -43,7 +43,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    # integration/all is this repository's default branch; `main` alone meant
+    # no push to the real main line ever ran CI.
+    branches: [main, integration/all]
   pull_request:
   # Lets a human run it from the Actions tab, which is how you will test this
   # file the first time without pushing junk commits.
@@ -55,7 +57,7 @@ on:
 # of what actually passed on main stays complete.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/integration/all' }}
 
 # Read-only by default. Nothing in this workflow writes to the repository, and
 # a workflow that cannot push cannot be turned into a supply-chain foothold by
