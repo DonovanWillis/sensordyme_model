@@ -385,8 +385,7 @@ final class OrynJourneysUITests: XCTestCase {
     }
 
     func test20_ErrorMessaging() throws {
-        // Expected to fail until the session is bound to the backend id (Stack.backendBindingReason).
-        try Stack.expectingBackendBindingDefect { try journey20_ErrorMessaging() }
+        try journey20_ErrorMessaging()
     }
 
     private func journey20_ErrorMessaging() throws {
@@ -456,12 +455,11 @@ final class OrynJourneysUITests: XCTestCase {
         setting.adjust(toNormalizedSliderPosition: 0.15)
         waitFor(activate, label: "Save settings", timeout: 10)
         fingerTap(reveal(activate))
-        let confirmed = element("preset.outcome.confirmed")
-        Stack.expectingKnownDefect("D4", "ActivationStatus.evaluate compares the reported preset without "
-                                   + "stripping '@settings', so a settings change the device applied never confirms") {
-            XCTAssertTrue(confirmed.waitForExistence(timeout: 60), "the DEVICE confirms, not the tap")
-            XCTAssertTrue(confirmed.label.contains("monitoring"), confirmed.label)
-        }
+        // A Label's icon and text share the identifier; the icon speaks "Selected".
+        let confirmed = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier == %@ AND label CONTAINS %@", "preset.outcome.confirmed", "running")).firstMatch
+        XCTAssertTrue(confirmed.waitForExistence(timeout: 60), "the DEVICE confirms, not the tap")
+        XCTAssertTrue(confirmed.label.contains("monitoring"), confirmed.label)
         shot("23b_activated")
         app.navigationBars["Driver Safety"].buttons["Done"].tap()
 
@@ -694,9 +692,9 @@ final class OrynJourneysUITests: XCTestCase {
     // the device's real provisioning and proof-of-possession code; the app speaks
     // to it with -orynSimulatedBLE, BLESimulatedTransport.swift), which starts the
     // virtual device runtime against backend A once it has joined "Wi-Fi". Not a
-    // radio test. Contract steps the app or the device does not implement yet run
-    // inside Stack.expectingContractGap / expectingBackendBindingDefect: they are
-    // reported as expected failures with the reason, never skipped.
+    // radio test. A step the product does not do yet goes inside
+    // Stack.expectingContractGap / expectingKnownDefect (an expected failure with
+    // the reason, never a skip); none is marked today.
 
     /// Scenarios 1-7, 9-11 with today's product: a fresh account with no device
     /// finds the unpaired device over Bluetooth, proves the setup code, gives it
@@ -723,15 +721,13 @@ final class OrynJourneysUITests: XCTestCase {
     /// backend token or URL.
     func test34_AutomaticClaimNoCode() throws {
         try pairOverBluetooth()
-        try Stack.expectingContractGap("automatic claim (sd-claim-v1: BLE attest + POST /v1/claims/attested)") {
-            let code = app.textFields["setup.claimCode"], offer = app.buttons["setup.claim.useCode"]
-            let asked = Stack.waitUntil(timeout: 60) { code.exists || offer.exists }
-            XCTAssertFalse(asked, "the user is not asked for a claim code")
-            XCTAssertTrue(Stack.waitUntil(timeout: 60) { Stack.state()["device_id"] is Int },
-                          "the device is on the account without any code typed")
-            XCTAssertFalse(label(containing: "token").exists, "nothing asks for a backend token")
-            XCTAssertFalse(label(containing: "Server address").exists, "nothing asks for a backend URL")
-        }
+        let code = app.textFields["setup.claimCode"], offer = app.buttons["setup.claim.useCode"]
+        let asked = Stack.waitUntil(timeout: 60) { code.exists || offer.exists }
+        XCTAssertFalse(asked, "the user is not asked for a claim code")
+        XCTAssertTrue(Stack.waitUntil(timeout: 60) { Stack.state()["device_id"] is Int },
+                      "the device is on the account without any code typed")
+        XCTAssertFalse(label(containing: "token").exists, "nothing asks for a backend token")
+        XCTAssertFalse(label(containing: "Server address").exists, "nothing asks for a backend URL")
     }
 
     /// Scenario 16: the backend restarts (same data, id and address). The app
@@ -762,18 +758,16 @@ final class OrynJourneysUITests: XCTestCase {
         XCTAssertEqual(started["backend_b_running"] as? Bool, true, "backend B runs: \(started)")
         launch(["-orynOpenDevice"])
         waitFor(monitoring, label: "All clear", timeout: 90)
-        try Stack.expectingBackendBindingDefect {
-            Stack.post("/mode?m=down")
-            let banner = element("banner.message")
-            waitFor(banner, labelContains: "reach", timeout: 60)
-            shot("36a_backend_a_down")
-            // Long enough for discovery to find B and for a session check against it.
-            let signedOut = app.textFields["auth.email"].waitForExistence(timeout: 45)
-            XCTAssertFalse(signedOut, "the app never signed out because another backend refused its token")
-            Stack.post("/mode?m=pass")
-            app.buttons["banner.retry"].firstMatch.tap()
-            waitFor(monitoring, label: "All clear", timeout: 60)
-        }
+        Stack.post("/mode?m=down")
+        let banner = element("banner.message")
+        waitFor(banner, labelContains: "reach", timeout: 60)
+        shot("36a_backend_a_down")
+        // Long enough for discovery to find B and for a session check against it.
+        let signedOut = app.textFields["auth.email"].waitForExistence(timeout: 45)
+        XCTAssertFalse(signedOut, "the app never signed out because another backend refused its token")
+        Stack.post("/mode?m=pass")
+        app.buttons["banner.retry"].firstMatch.tap()
+        waitFor(monitoring, label: "All clear", timeout: 60)
     }
 
     /// Scenario 24: pairing is interrupted (the device powers off after the
@@ -994,8 +988,7 @@ final class OrynJourneysUITests: XCTestCase {
     ///    over the signed local path is confirmed from the camera's own state
     ///    (and the DEVICE records it as `local_app`).
     func test29_OfflineLocalCamera() throws {
-        // Expected to fail until the session is bound to the backend id (Stack.backendBindingReason).
-        try Stack.expectingBackendBindingDefect { try journey29_OfflineLocalCamera() }
+        try journey29_OfflineLocalCamera()
     }
 
     private func journey29_OfflineLocalCamera() throws {
@@ -1107,8 +1100,7 @@ final class OrynJourneysUITests: XCTestCase {
     /// head-turn, and the mode switch -- sent as a signed local command and
     /// selected only once the camera REPORTS Strict (checked on the device).
     func test31_LocalPresentation() throws {
-        // Expected to fail until the session is bound to the backend id (Stack.backendBindingReason).
-        try Stack.expectingBackendBindingDefect { try journey31_LocalPresentation() }
+        try journey31_LocalPresentation()
     }
 
     private func journey31_LocalPresentation() throws {
@@ -1194,8 +1186,7 @@ final class OrynJourneysUITests: XCTestCase {
     /// app says it is not answering, never "protecting" -> it comes back: live
     /// video again -> no event announced or decided twice.
     func test32_BackendDownCustomerJourney() throws {
-        // Expected to fail until the session is bound to the backend id (Stack.backendBindingReason).
-        try Stack.expectingBackendBindingDefect { try journey32_BackendDownCustomerJourney() }
+        try journey32_BackendDownCustomerJourney()
     }
 
     private func journey32_BackendDownCustomerJourney() throws {

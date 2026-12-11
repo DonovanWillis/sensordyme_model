@@ -254,11 +254,7 @@ class Peripheral:
 
 
 def bind_request(client: PopClient, request: dict) -> dict:
-    """docs/PAIRING_BACKEND_BINDING.md §4 over the proven session. XFAIL while the
-    device does not offer it (no sealed bind messages in services/ble_pop.py)."""
-    if not hasattr(pop, "seal_bind_request"):
-        pytest.xfail("NOT IMPLEMENTED (contract §4): the device has no BLE backend?/attest "
-                     "(services/ble_pop.py: no seal_bind_request)")
+    """docs/PAIRING_BACKEND_BINDING.md §4 over the proven session."""
     client.bind_n = getattr(client, "bind_n", 0) + 1
     iv = os.urandom(12)
     sealed = pop.seal_bind_request(client.keys, {"n": client.bind_n, **request}, iv)
@@ -273,8 +269,6 @@ def bind_request(client: PopClient, request: dict) -> dict:
 
 def claims_implemented(backend: Backend, token: str) -> dict:
     status, answer = http("POST", f"{backend.url}/v1/claims/challenge", token=token)
-    if status in (404, 405):
-        pytest.xfail("NOT IMPLEMENTED (contract §5): the backend has no POST /v1/claims/challenge")
     assert status == 200 and isinstance(answer, dict), (status, answer)
     return answer
 
@@ -283,10 +277,7 @@ def contract_tag(device_key: str, device_id: str, challenge: str) -> tuple[str, 
     """(kid, tag) by the contract's formula (§4.2), from the device key the factory
     flashed: what a genuine device computes. Used where the device's own attest
     is not reachable (a device id the test chooses, a forged tag)."""
-    try:
-        from core.command_auth import DeviceKey, claim_tag
-    except ImportError:
-        pytest.xfail("NOT IMPLEMENTED (contract §4.2): core.command_auth has no claim_tag")
+    from core.command_auth import DeviceKey, claim_tag
     key = DeviceKey(device_key)
     return key.kid, claim_tag(key, device_id, challenge)
 
@@ -360,10 +351,6 @@ def test_s19_wrong_setup_code_is_refused_and_nothing_is_sent(world):
         central.close()
 
 
-@pytest.mark.xfail(not hasattr(pop.PopAuthenticator, "disconnected"), strict=True, reason=(
-    "KNOWN DEFECT D2 (docs/E2E_PAIRING_MATRIX.md): after a proof, a dropped Bluetooth link leaves the "
-    "device in PROVEN; every new hello is refused 'busy: setup is proven' until proven_ttl_s (120 s) "
-    "expires -- services/ble_pop.py has no link-loss reset"))
 def test_s24_interrupted_pairing_then_retry(world):
     """Proven, then the link drops before Wi-Fi is sent (app killed, phone out
     of range); the customer tries again straight away and pairs."""
@@ -410,10 +397,6 @@ def test_s7_device_records_which_backend_it_reports_to(world):
     """Contract §3: after an authenticated exchange the device records its
     backend's id in data/backend_binding.json (0600)."""
     device: Peripheral = world["device"]
-    sources = "".join(p.read_text(errors="ignore") for p in (REPO / "services").glob("*.py")) + \
-        "".join(p.read_text(errors="ignore") for p in (REPO / "core").glob("*.py"))
-    if "backend_binding" not in sources:
-        pytest.xfail("NOT IMPLEMENTED (contract §3): the device does not record data/backend_binding.json")
     found = _wait(lambda: next(iter(device.state.rglob("backend_binding.json")), None), 60,
                   "the device's backend binding file")
     binding = json.loads(found.read_text())
@@ -610,8 +593,6 @@ def test_s19_unknown_device_key_is_refused_by_the_backend(world):
 
 def test_s25_legacy_device_gets_no_bind_messages(world):
     """§4: `auth: legacy` devices get neither message (they keep the typed code)."""
-    if not hasattr(pop, "seal_bind_request"):
-        pytest.xfail("NOT IMPLEMENTED (contract §4): no BLE bind messages on the device yet")
     a: Backend = world["a"]
     legacy = Peripheral(world["root"], a, index=2, auth="legacy").start()
     world["extra"].append(legacy) if "extra" in world else world.setdefault("extra", [legacy])

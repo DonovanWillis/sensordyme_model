@@ -117,29 +117,6 @@ enum Stack {
             .split(separator: " ").map(String.init) + backendAllowArguments
     }
 
-    /// The app binds its session to the backend id (docs/PAIRING_BACKEND_BINDING.md
-    /// §6.1). Until that ships, a journey that takes the stack's backend away lets
-    /// discovery adopt another backend and get a 401 (journeys 20, 29, 31, 32):
-    /// those run inside XCTExpectFailure with this reason. ORYN_UITEST_BINDING_FIXED=1
-    /// (TEST_RUNNER_ORYN_UITEST_BINDING_FIXED) runs them as ordinary tests; once
-    /// the fix is in, flip the default here.
-    static var backendBindingFixed: Bool {
-        ProcessInfo.processInfo.environment["ORYN_UITEST_BINDING_FIXED"] == "1"
-    }
-    static let backendBindingReason =
-        "KNOWN DEFECT (docs/PAIRING_BACKEND_BINDING.md §1, §6.1): the session is not bound to the backend id; "
-        + "with the stack's backend away, Bonjour discovery adopts another backend, sends it the token, gets 401 "
-        + "and the app says 'session expired'"
-
-    /// Runs `body` as an expected failure (strict: an unexpected pass fails, so
-    /// the marker is removed) while the backend-binding defect is open.
-    static func expectingBackendBindingDefect(_ body: () throws -> Void) rethrows {
-        if backendBindingFixed { try body(); return }
-        let options = XCTExpectedFailure.Options()
-        options.isStrict = true
-        try XCTExpectFailure(backendBindingReason, options: options) { try body() }
-    }
-
     /// Runs `body` as an expected failure for a reported product defect
     /// (docs/E2E_PAIRING_MATRIX.md "Defects"). Strict; ORYN_UITEST_DEFECTS_FIXED=1 runs it plain.
     static func expectingKnownDefect(_ id: String, _ reason: String, _ body: () throws -> Void) rethrows {

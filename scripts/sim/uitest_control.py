@@ -105,10 +105,12 @@ the test runner passes neither.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import shutil
 import signal
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -615,6 +617,13 @@ def proxy_handler(stack: Stack):
             pass
 
         def _forward(self) -> None:
+            if stack.mode == "down":
+                # Closing the listening socket refuses NEW connections; a kept-alive
+                # one would still be served. Drop it unanswered, as a dead server would.
+                self.close_connection = True
+                with contextlib.suppress(OSError):
+                    self.connection.shutdown(socket.SHUT_RDWR)
+                return
             length = int(self.headers.get("Content-Length") or 0)
             body = self.rfile.read(length) if length else None
             faulted = self.path.startswith(stack.fault_path) and not self.path.startswith("/v1/health")
