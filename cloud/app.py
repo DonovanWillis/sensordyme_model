@@ -703,7 +703,18 @@ def init_db() -> None:
         conn.execute("CREATE INDEX IF NOT EXISTS idx_events_received ON events(received_at)")
         _init_device_auth_tables(conn)
         _init_local_access_tables(conn)
+        _init_claim_tables(conn)
         _backfill_auth_kids(conn)
+
+
+def _init_claim_tables(conn) -> None:
+    """sd-claim-v1 challenges (docs/PAIRING_BACKEND_BINDING.md §5): single use,
+    bound to the account that asked, CLAIM_CHALLENGE_TTL_S to live. Additive, so
+    an older database gains it on the next start and nothing else changes."""
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS claim_challenges (challenge TEXT PRIMARY KEY, user_id INTEGER NOT NULL,"
+        " created_at REAL NOT NULL, expires_at REAL NOT NULL, used_at REAL)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_claim_challenges_user ON claim_challenges(user_id, created_at)")
 
 
 def _backfill_auth_kids(conn) -> None:
@@ -3061,15 +3072,116 @@ def claim_device(body: ClaimBody, request: Request, uid: int = Depends(current_u
         if claimed.rowcount == 0:
             raise CodedError(409, "device_already_claimed", "device already claimed by another account")
         if row["owner_id"] is None:
-            # M8.4: a new owner never inherits camera access someone else turned
-            # on. Explicitly OFF (delivered only if the device reports otherwise).
-            conn.execute("UPDATE devices SET camera_mode = ? WHERE id = ?",
-                         (json.dumps({"camera_only": False, "id": secrets.token_hex(6),
-                                      "requested_at": time.time()}), row["id"]))
-            # M12: nor any phone someone else enrolled locally. Every id the
-            # device last reported trusting is asked to be revoked.
-            _revoke_reported_local_clients(conn, row["id"], row["local_identity"])
+            _take_new_device(conn, row)
     return {"ok": True, "device_id": row["id"], "name": row["name"]}
+
+
+# ------------------------------------------------------------------------- attested claim (sd-claim-v1)
+#: docs/PAIRING_BACKEND_BINDING.md §5. 300 s covers a 120 s Wi-Fi join plus association.
+CLAIM_CHALLENGE_TTL_S = 300.0
+#: Open (unused, unexpired) challenges one account may hold; the oldest is dropped.
+CLAIM_CHALLENGES_PER_USER = 5
+_KID_RE = re.compile(r"^[0-9a-f]{16}$")
+
+
+class AttestedClaimBody(BaseModel):
+    device_id: str = Field(max_length=32)
+    kid: str = Field(max_length=32)
+    challenge: str = Field(max_length=128)
+    tag: str = Field(max_length=128)
+
+
+@app.post("/v1/claims/challenge")
+def claim_challenge(uid: int = Depends(current_user)) -> dict:
+    """A fresh single-use challenge for this account, for a device to attest (§4.2)."""
+    now = time.time()
+    challenge = secrets.token_hex(32)
+    expires_at = now + CLAIM_CHALLENGE_TTL_S
+    with db() as conn:
+        # Spent and expired rows are worth nothing; dropped on the write this table gets anyway.
+        conn.execute("DELETE FROM claim_challenges WHERE expires_at < ? OR used_at IS NOT NULL", (now,))
+        conn.execute("INSERT INTO claim_challenges (challenge, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
+                     (challenge, uid, now, expires_at))
+        conn.execute(
+            "DELETE FROM claim_challenges WHERE user_id = ? AND challenge NOT IN (SELECT challenge FROM"
+            " claim_challenges WHERE user_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?)",
+            (uid, uid, CLAIM_CHALLENGES_PER_USER))
+    return {"challenge": challenge, "expires_at": int(expires_at)}
+
+
+def _take_new_device(conn: sqlite3.Connection, row: sqlite3.Row) -> None:
+    """What a device gets on reaching a NEW owner, however it was claimed."""
+    # M8.4: a new owner never inherits camera access someone else turned
+    # on. Explicitly OFF (delivered only if the device reports otherwise).
+    conn.execute("UPDATE devices SET camera_mode = ? WHERE id = ?",
+                 (json.dumps({"camera_only": False, "id": secrets.token_hex(6),
+                              "requested_at": time.time()}), row["id"]))
+    # M12: nor any phone someone else enrolled locally. Every id the
+    # device last reported trusting is asked to be revoked.
+    _revoke_reported_local_clients(conn, row["id"], row["local_identity"])
+
+
+@app.post("/v1/claims/attested")
+def claim_attested(body: AttestedClaimBody, request: Request, uid: int = Depends(current_user)) -> dict:
+    """Claim a device the phone holds, on the device's own word (sd-claim-v1, §5).
+
+    The device signed this account's challenge with a key derived from its
+    device key (never transmitted) inside a proof-of-possession session, so no
+    claim code is typed. Refusals, in order: the challenge (400), the device
+    (404), the tag (403), another owner (409, which names nobody).
+    """
+    if not CLAIM_LIMITER.allow(_client_ip(request)):
+        raise HTTPException(429, "too many attempts — try again in a few minutes")
+    account = f"uid:{uid}"
+    if CLAIM_FAILURE_LIMITER.blocked(account):
+        raise HTTPException(429, "too many attempts — try again in a few minutes")
+    now = time.time()
+    with db() as conn:
+        # Single use, atomically: the UPDATE spends it, and only one caller can.
+        spent = conn.execute(
+            "UPDATE claim_challenges SET used_at = ? WHERE challenge = ? AND user_id = ? AND used_at IS NULL"
+            " AND expires_at >= ?", (now, body.challenge, uid, now)).rowcount
+        # Committed now: every refusal below raises, and db() rolls back on an
+        # exception, which would hand the challenge back for another try.
+        conn.commit()
+        if not sd_auth.is_claim_challenge(body.challenge) or spent != 1:
+            CLAIM_FAILURE_LIMITER.record(account)
+            raise CodedError(400, "challenge_invalid", "this claim challenge is unknown, used or expired")
+        row = None
+        if _KID_RE.fullmatch(body.kid) and _HARDWARE_ID.match(body.device_id):
+            row = conn.execute(
+                "SELECT * FROM devices WHERE (auth_kid = ? OR previous_auth_kid = ?) AND hardware_id = ?"
+                " AND auth_revoked_at IS NULL", (body.kid, body.kid, body.device_id)).fetchone()
+            if row is None:
+                # A row inserted by a tool that predates sd-auth-v1 has no auth_kid yet.
+                _backfill_auth_kids(conn)
+                row = conn.execute(
+                    "SELECT * FROM devices WHERE (auth_kid = ? OR previous_auth_kid = ?) AND hardware_id = ?"
+                    " AND auth_revoked_at IS NULL", (body.kid, body.kid, body.device_id)).fetchone()
+        key = None
+        if row is not None:
+            for secret in (row["device_key"], row["previous_device_key"]):
+                with suppress(ValueError):
+                    candidate = sd_auth.DeviceKey(secret) if secret else None
+                    if candidate is not None and candidate.kid == body.kid:
+                        key = candidate
+                        break
+        if row is None or key is None:
+            CLAIM_FAILURE_LIMITER.record(account)
+            raise CodedError(404, "device_unknown", "this backend does not know that device")
+        if not sd_auth.verify_claim_tag(key, body.device_id, body.challenge, body.tag):
+            CLAIM_FAILURE_LIMITER.record(account)
+            log.warning("attested claim refused: the tag does not verify (kid %s)", key.kid)
+            raise CodedError(403, "attestation_invalid", "the device's attestation does not verify")
+        if row["owner_id"] == uid:
+            return {"device_id": row["id"], "claimed": False, "already_owned": True}
+        claimed = conn.execute("UPDATE devices SET owner_id = ? WHERE id = ? AND owner_id IS NULL",
+                               (uid, row["id"])).rowcount
+        if claimed != 1:
+            raise CodedError(409, "owned_elsewhere", "this device belongs to another account")
+        _take_new_device(conn, row)
+    log.info("device %d claimed by attestation (kid %s)", row["id"], key.kid)
+    return {"device_id": row["id"], "claimed": True}
 
 
 # ------------------------------------------------------------------------- local access (M12)
@@ -6080,4 +6192,14 @@ def ingest(body: IngestBody, background_tasks: BackgroundTasks, request: Request
     envelope = _sign_command(request, command, hardware_id)
     if envelope is not None:
         response["command_auth"] = envelope
+    # sd-bind-v1 (docs/PAIRING_BACKEND_BINDING.md §4.4): this backend's id, signed
+    # for the request it answers, so the device can tell a proven phone where it
+    # belongs. Only when asked for (a nonce), like the envelope above.
+    state = getattr(request.state, "sd_auth", None)
+    if state is not None:
+        key, nonce = state
+        backend_id = mdns.backend_id()
+        with suppress(ValueError):
+            response["backend_auth"] = sd_auth.sign_backend_id(key, request_nonce=nonce, backend_id=backend_id)
+            response["backend_id"] = backend_id
     return response
