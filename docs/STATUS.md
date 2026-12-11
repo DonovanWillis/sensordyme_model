@@ -27,13 +27,14 @@ Updated 2026-12-11. Branch `fix/auto-device-credential`. Labels: **measured**
 * **Pi 5 + Hailo-8L unreachable**: no hardware validation of the tracker,
   mediapipe 0.10.18, latency, thermals or deployment. Not tested.
 * **Physical iPhone**: BLE pairing, Keychain on hardware, push delivery. Not tested.
-* **Deploying to the Pi** (release e05eaf4 passed `make verify-release`) needs
-  the owner's go-ahead; the device still runs ac45ffb, without sd-bind-v1.
-* **Real Bluetooth from the Mac** needs Bluetooth permission for the terminal
-  app (System Settings → Privacy & Security → Bluetooth).
-* **Setup codes on the device**: it runs `auth: legacy` (no setup code), so
-  neither proof of possession nor automatic claim is available on it until a
-  code is generated and `auth: pop` set (docs/BLE_PROOF_OF_POSSESSION.md).
+* **On the hardware (2026-12-11)**: the Pi runs release 49fe539 with
+  `auth: pop` (setup code generated on the device), and the owner's backend runs
+  the same release. Checked on the device: the signed backend id is confirmed
+  and recorded; the real PoP + sd-bind-v1 + attestation exchange runs with the
+  device's own credentials (wrong code and replay refused; ids match the
+  backend); recovery from reboot, a 60 s uplink block and a backend restart.
+  Not yet done: a real Bluetooth link from a phone (the Mac's scan needs
+  Bluetooth permission for the terminal app; the iPhone run is the owner's).
 * **Detector decoder**: switching `accelerator.yolo_decoder` to `reference`
   is the single largest accuracy gain found, but changes every box and score
   on the device. Needs the Pi: run the INT8 .hef on the same images, then
