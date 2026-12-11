@@ -57,7 +57,7 @@ struct ReportsView: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 16) {
+            VStack(alignment: .leading, spacing: SD.Space.xl) {
                 if let report, report.totalAlerts == 0 {
                     // A score of 100 over nothing would read as "safe": with no
                     // alerts there is nothing to score, and the screen says so.
@@ -77,7 +77,10 @@ struct ReportsView: View {
                     SDLoadingState(message: "Building the report…")
                 }
             }
-            .padding()
+            .padding(.horizontal, SD.Space.md)
+            .padding(.top, SD.Space.md)
+            .padding(.bottom, SD.Space.xl)
+            .sdAnimation(SD.Motion.standard, value: report?.totalAlerts)
         }
         .orynScreen()
         .navigationTitle("Report")
@@ -118,73 +121,122 @@ struct ReportsView: View {
         // Side by side at ordinary sizes; stacked at accessibility sizes, where
         // a 110 pt ring beside the text left it a few characters a line.
         let layout = dynamicTypeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 16))
-            : AnyLayout(HStackLayout(spacing: 20))
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: SD.Space.md))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: SD.Space.lg))
         return layout {
             ZStack {
-                Circle().stroke(SD.Colors.borderStrong, lineWidth: 10)
+                Circle().stroke(SD.Colors.surfaceRaised, lineWidth: 8)
                 Circle()
                     .trim(from: 0, to: Double(report.safetyScore) / 100)
-                    .stroke(SD.Colors.accent, style: StrokeStyle(lineWidth: 10, lineCap: .round))
+                    .stroke(SD.Colors.accent, style: StrokeStyle(lineWidth: 8, lineCap: .round))
                     .rotationEffect(.degrees(-90))
                 Text("\(report.safetyScore)")
-                    .sdScaledFont(34, relativeTo: .largeTitle, weight: .heavy, design: .rounded)
+                    .sdScaledFont(32, relativeTo: .largeTitle, weight: .semibold)
+                    .monospacedDigit()
+                    .foregroundStyle(SD.Colors.textPrimary)
             }
-            .frame(width: 110, height: 110)
+            .frame(width: 104, height: 104)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Activity score \(report.safetyScore) out of 100, an estimate")
 
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Activity score").font(.headline)
-                SDEyebrow("Estimate", color: SD.Colors.warning)
+            VStack(alignment: .leading, spacing: SD.Space.xxs) {
+                HStack(spacing: SD.Space.xs) {
+                    Text("Activity score")
+                        .font(SD.Typography.headline)
+                        .foregroundStyle(SD.Colors.textPrimary)
+                        .accessibilityAddTraits(.isHeader)
+                    SDTag("Estimate")
+                }
                 Text("\(report.totalAlerts) alerts in the loaded history — \(report.loudAlerts) serious.")
-                    .font(.subheadline)
+                    .font(SD.Typography.callout)
                     .foregroundStyle(SD.Colors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 Text("Worked out on this phone from alert counts. Not a validated measure of safety.")
-                    .font(.caption)
+                    .font(SD.Typography.caption)
                     .foregroundStyle(SD.Colors.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Spacer()
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .brandCard()
     }
 
     private func hourlyCard(_ report: DeviceReport) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Alerts by hour").font(.headline)
-            if report.hourly.isEmpty {
-                Text("No alerts yet").foregroundStyle(SD.Colors.textSecondary)
-            } else {
-                Chart(report.hourly, id: \.hour) { item in
-                    BarMark(
-                        x: .value("Hour", item.hour, unit: .hour),
-                        y: .value("Alerts", item.count)
-                    )
-                    .foregroundStyle(SD.Colors.accent)
-                    .cornerRadius(4)
+        VStack(alignment: .leading, spacing: SD.Space.sm) {
+            SDSectionHeader(title: "Alerts by hour")
+            SDCard {
+                if report.hourly.isEmpty {
+                    Text("These alerts carry no time, so they can't be placed by hour.")
+                        .font(SD.Typography.callout)
+                        .foregroundStyle(SD.Colors.textTertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Chart(report.hourly, id: \.hour) { item in
+                        BarMark(
+                            x: .value("Hour", item.hour, unit: .hour),
+                            y: .value("Alerts", item.count)
+                        )
+                        .foregroundStyle(SD.Colors.accent)
+                        .cornerRadius(3)
+                    }
+                    .chartXAxis {
+                        AxisMarks { _ in
+                            AxisGridLine().foregroundStyle(SD.Colors.border)
+                            AxisValueLabel().foregroundStyle(SD.Colors.textTertiary)
+                        }
+                    }
+                    .chartYAxis {
+                        AxisMarks { _ in
+                            AxisGridLine().foregroundStyle(SD.Colors.border)
+                            AxisValueLabel().foregroundStyle(SD.Colors.textTertiary)
+                        }
+                    }
+                    .frame(height: 160)
                 }
-                .frame(height: 160)
             }
         }
-        .brandCard()
     }
 
+    /// What happened, most frequent first, as ranked bars with the count
+    /// written beside each: one neutral colour, because colour on this app
+    /// means a state, and a legend of six hues meant nothing.
     private func typeCard(_ report: DeviceReport) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("What happened").font(.headline)
-            Chart(report.byType, id: \.type) { item in
-                SectorMark(
-                    angle: .value("Count", item.count),
-                    innerRadius: .ratio(0.6),
-                    angularInset: 2
-                )
-                .cornerRadius(4)
-                .foregroundStyle(by: .value("Type", item.type))
+        let most = max(report.byType.first?.count ?? 1, 1)
+        return VStack(alignment: .leading, spacing: SD.Space.sm) {
+            SDSectionHeader(title: "What happened")
+            SDCard {
+                VStack(alignment: .leading, spacing: SD.Space.md) {
+                    ForEach(report.byType, id: \.type) { item in
+                        VStack(alignment: .leading, spacing: SD.Space.xxs + 2) {
+                            HStack(alignment: .firstTextBaseline) {
+                                Text(Self.typeTitle(item.type))
+                                    .font(SD.Typography.label)
+                                    .foregroundStyle(SD.Colors.textPrimary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Spacer(minLength: SD.Space.xs)
+                                Text("\(item.count)")
+                                    .font(SD.Typography.caption2Mono)
+                                    .foregroundStyle(SD.Colors.textSecondary)
+                            }
+                            GeometryReader { proxy in
+                                ZStack(alignment: .leading) {
+                                    Capsule().fill(SD.Colors.surfaceRaised)
+                                    Capsule().fill(SD.Colors.accent)
+                                        .frame(width: max(4, proxy.size.width * CGFloat(item.count) / CGFloat(most)))
+                                }
+                            }
+                            .frame(height: 4)
+                            .accessibilityHidden(true)
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
+                }
             }
-            .frame(height: 220)
-            .chartLegend(position: .bottom, spacing: 8)
         }
-        .brandCard()
+    }
+
+    /// "phone_use" -> "Phone use" (EventItem.title's rule).
+    static func typeTitle(_ type: String) -> String {
+        let words = type.replacingOccurrences(of: "_", with: " ").replacingOccurrences(of: ":", with: " in ")
+        return words.prefix(1).uppercased() + words.dropFirst()
     }
 }
