@@ -226,7 +226,42 @@ enum SD {
         static func revealDelay(_ index: Int, reduceMotion: Bool) -> Double {
             reduceMotion ? 0 : Double(min(index, revealLimit)) * revealStep
         }
+
+        /// `resolved(_:reduceMotion:)` read from the system setting, for event
+        /// handlers (`withAnimation`) that have no environment to read it from.
+        @MainActor
+        static func resolved(_ animation: Animation) -> Animation? {
+            resolved(animation, reduceMotion: UIAccessibility.isReduceMotionEnabled)
+        }
     }
+}
+
+/// The one way the app animates a state change: the token resolved under the
+/// reader's Reduce Motion setting. tests/test_ios_motion.py fails on any
+/// `.animation(` or `withAnimation(` that does not go through `resolved`.
+struct SDResolvedAnimation<V: Equatable>: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let animation: Animation?
+    let value: V
+
+    func body(content: Content) -> some View {
+        content.animation(animation.flatMap { SD.Motion.resolved($0, reduceMotion: reduceMotion) }, value: value)
+    }
+}
+
+extension View {
+    /// `.animation(_:value:)` with the token resolved for Reduce Motion.
+    /// `nil` is an instant change, as with `.animation`.
+    func sdAnimation<V: Equatable>(_ animation: Animation?, value: V) -> some View {
+        modifier(SDResolvedAnimation(animation: animation, value: value))
+    }
+}
+
+/// `withAnimation` with the token resolved for Reduce Motion.
+@MainActor
+@discardableResult
+func sdWithAnimation<Result>(_ animation: Animation, _ body: () throws -> Result) rethrows -> Result {
+    try withAnimation(SD.Motion.resolved(animation), body)
 }
 
 extension Color {
@@ -351,7 +386,7 @@ struct SDSectionHeader: View {
                 Button(action.title, action: action.perform)
                     .font(SD.Typography.caption.weight(.semibold))
                     .foregroundStyle(SD.Colors.textSecondary)
-                    .frame(minHeight: 44)
+                    .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
             }
         }
@@ -386,7 +421,7 @@ private struct SDButtonBody: View {
         configuration.label
             .font(SD.Typography.label.weight(.semibold))
             .foregroundStyle(foreground)
-            .frame(maxWidth: fullWidth ? .infinity : nil, minHeight: kind == .tertiary ? 40 : 50)
+            .frame(maxWidth: fullWidth ? .infinity : nil, minHeight: kind == .tertiary ? 44 : 50)
             .padding(.horizontal, fullWidth ? 0 : SD.Space.md)
             .background(background)
             .clipShape(RoundedRectangle(cornerRadius: SD.Radius.md, style: .continuous))
@@ -396,7 +431,7 @@ private struct SDButtonBody: View {
             )
             .opacity(isEnabled ? (configuration.isPressed ? 0.78 : 1) : 0.4)
             .scaleEffect(configuration.isPressed ? 0.985 : 1)
-            .animation(SD.Motion.quick, value: configuration.isPressed)
+            .sdAnimation(SD.Motion.quick, value: configuration.isPressed)
             .contentShape(Rectangle())
     }
 
@@ -790,7 +825,7 @@ struct SDPressStyle: ButtonStyle {
         configuration.label
             .scaleEffect(configuration.isPressed ? scale : 1)
             .opacity(configuration.isPressed ? 0.82 : 1)
-            .animation(configuration.isPressed ? nil : SD.Motion.feedback, value: configuration.isPressed)
+            .sdAnimation(configuration.isPressed ? nil : SD.Motion.feedback, value: configuration.isPressed)
     }
 }
 

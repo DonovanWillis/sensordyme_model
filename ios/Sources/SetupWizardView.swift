@@ -312,11 +312,14 @@ struct SetupWizardView: View {
                         .fill(SD.Colors.surfaceRaised)
                 )
                 .accessibilityHidden(true)
-            Text("Paired to your account")
+            // The demo pairs nothing: it says so rather than claiming a pairing.
+            Text(state.isDemo ? "Demo device ready" : "Paired to your account")
                 .sdScaledFont(28, relativeTo: .title, weight: .semibold)
                 .foregroundStyle(SD.Colors.textPrimary)
                 .accessibilityAddTraits(.isHeader)
-            Text("Open it to see whether it's reporting and what it's watching for. Modes, alerts and reports are all on its screen.")
+            Text(state.isDemo
+                 ? "Nothing was paired: this is the simulated demo device, with simulated footage and events, clearly labelled."
+                 : "Open it to see whether it's reporting and what it's watching for. Modes, alerts and reports are all on its screen.")
                 .font(SD.Typography.body)
                 .foregroundStyle(SD.Colors.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -339,7 +342,7 @@ struct SetupWizardView: View {
                         code: state.isDemo ? "DEMO" : claimCode.trimmingCharacters(in: .whitespaces)
                     )
                     await onPaired()
-                    withAnimation(.spring(duration: 0.6)) { step = .done }
+                    sdWithAnimation(SD.Motion.spatial) { step = .done }
                 } catch {
                     errorMessage = error.localizedDescription
                 }

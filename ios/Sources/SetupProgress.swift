@@ -38,7 +38,7 @@ struct SetupProgressView: View {
                 }
             }
         }
-        .animation(SD.Motion.standard, value: steps)
+        .sdAnimation(SD.Motion.standard, value: steps)
     }
 
     /// One step on a vertical spine: the marker, a hairline to the next step,

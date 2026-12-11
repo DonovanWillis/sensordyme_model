@@ -197,10 +197,10 @@ struct DeviceDetailView: View {
         .task {
             if DebugLaunch.scrollToBottom {
                 try? await Task.sleep(for: .seconds(1))
-                withAnimation { proxy.scrollTo("health", anchor: .bottom) }
+                sdWithAnimation(SD.Motion.standard) { proxy.scrollTo("health", anchor: .bottom) }
             } else if let target = DebugLaunch.scrollTarget {
                 try? await Task.sleep(for: .seconds(1))
-                withAnimation { proxy.scrollTo(target, anchor: .top) }
+                sdWithAnimation(SD.Motion.standard) { proxy.scrollTo(target, anchor: .top) }
             }
         }
         }
@@ -1489,6 +1489,10 @@ struct DeviceDetailView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(SDUndimmedButtonStyle())
+        // Switching or queued: the row is waiting for the device, and a tap
+        // would do nothing. Disabled (not dimmed: the row's own glyph says
+        // why), so VoiceOver does not offer it as a button that acts.
+        .disabled(tap == .none)
         .sensoryFeedback(.impact(weight: .light), trigger: pendingSwitch?.targetBase == preset.id) { _, new in new }
         // The row's state was a checkmark or spinner alone: said here too.
         .accessibilityValue(state.spokenValue)
@@ -1498,7 +1502,7 @@ struct DeviceDetailView: View {
                 if case .failed = state { return "Tries the switch again" }
                 return "Switches to this mode with its standard settings"
             case .advanced: return state.isUnavailable ? "Opens why it isn't available here" : "Opens its advanced settings"
-            case .none: return ""
+            case .none: return "Waiting for the device to answer"
             }
         }())
         .accessibilityAddTraits(state.isSelected ? .isSelected : [])

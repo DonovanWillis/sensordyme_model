@@ -287,8 +287,9 @@ struct PresetDetailView: View {
             ForEach(Array(checks.enumerated()), id: \.element.id) { index, check in
                 capabilityLine(check)
                     .opacity(revealed ? 1 : 0)
-                    .animation(reduceMotion ? nil
-                               : SD.Motion.reveal.delay(SD.Motion.revealDelay(index, reduceMotion: false)),
+                    .animation(SD.Motion.resolved(
+                                   SD.Motion.reveal.delay(SD.Motion.revealDelay(index, reduceMotion: false)),
+                                   reduceMotion: reduceMotion),
                                value: revealed)
             }
             if !preset.hardware.isEmpty {
@@ -417,11 +418,15 @@ struct PresetDetailView: View {
                         get: { current },
                         set: { values[setting.key] = .number(PresetSettingsForm.normalized($0, for: setting)) }),
                            in: lower...upper)
+                    .accessibilityLabel(setting.title)
+                    .accessibilityValue(PresetSettingsForm.format(current, setting.unit))
                 } else {
                     Stepper(value: Binding(
                         get: { current },
                         set: { values[setting.key] = .number(PresetSettingsForm.normalized($0, for: setting)) }),
                             step: setting.step ?? 1) { EmptyView() }
+                    .accessibilityLabel(setting.title)
+                    .accessibilityValue(PresetSettingsForm.format(current, setting.unit))
                 }
             }
         case .choice:

@@ -328,7 +328,12 @@ struct SetupFlowView: View {
                     .accessibilityIdentifier("setup.paired")
                 Button {
                     flow.stop()
-                    dismiss()
+                    // Finishing here is still finishing: the presenter reloads
+                    // (the camera list) exactly as after Done.
+                    Task {
+                        await onFinished?()
+                        dismiss()
+                    }
                 } label: {
                     Text("Keep its current Wi-Fi and finish")
                 }
@@ -824,6 +829,8 @@ private struct PasswordSheet: View {
                                 Button { reveal.toggle() } label: {
                                     Image(systemName: reveal ? "eye.slash" : "eye")
                                         .foregroundStyle(SD.Colors.textSecondary)
+                                        .frame(minWidth: 44, minHeight: 44)
+                                        .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
                                 .accessibilityLabel(reveal ? "Hide password" : "Show password")

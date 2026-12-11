@@ -131,8 +131,12 @@ struct AuthView: View {
                     } label: {
                         Image(systemName: revealPassword ? "eye.slash" : "eye")
                             .sdScaledFont(14, relativeTo: .subheadline)
+                            // Drawn in a fixed frame: past XXXL the glyph would overflow it.
+                            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                             .foregroundStyle(SD.Colors.textTertiary)
                             .frame(width: 32, height: 32)
+                            // 32 pt as drawn; 44 pt to touch.
+                            .frame(width: 44, height: 44)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -197,8 +201,8 @@ struct AuthView: View {
                 .padding(.top, SD.Space.xs)
             }
         }
-        .animation(SD.Motion.standard, value: errorMessage)
-        .animation(SD.Motion.standard, value: isSignup)
+        .sdAnimation(SD.Motion.standard, value: errorMessage)
+        .sdAnimation(SD.Motion.standard, value: isSignup)
     }
 
     // MARK: Alternatives
@@ -206,7 +210,7 @@ struct AuthView: View {
     private var alternatives: some View {
         VStack(spacing: SD.Space.md) {
             Button {
-                withAnimation(SD.Motion.standard) {
+                sdWithAnimation(SD.Motion.standard) {
                     isSignup.toggle()
                     errorMessage = nil
                 }

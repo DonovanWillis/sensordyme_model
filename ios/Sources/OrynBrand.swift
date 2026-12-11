@@ -128,7 +128,7 @@ struct OrynFieldChrome<Field: View>: View {
                     lineWidth: 1
                 )
         )
-        .animation(SD.Motion.gentle, value: focused)
+        .sdAnimation(SD.Motion.gentle, value: focused)
     }
 }
 
@@ -163,7 +163,7 @@ struct AskJupiterBar: View {
             HStack(alignment: expands ? .top : .center, spacing: SD.Space.sm) {
                 OrynMark(height: 18, color: focused ? SD.Colors.signal : SD.Colors.textPrimary)
                     .padding(.top, expands ? 3 + 7 : 0)
-                    .animation(SD.Motion.gentle, value: focused)
+                    .sdAnimation(SD.Motion.gentle, value: focused)
 
                 Group {
                     if expands {
@@ -195,6 +195,8 @@ struct AskJupiterBar: View {
                         Button(action: submit) {
                             Image(systemName: "arrow.up")
                                 .sdScaledFont(14, relativeTo: .subheadline, weight: .semibold)
+                                // Drawn in a fixed frame: past XXXL the glyph would overflow it.
+                                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                                 .foregroundStyle(canSubmit ? SD.Colors.textOnAccent : SD.Colors.textDisabled)
                                 .frame(width: 30, height: 30)
                                 .background(
@@ -211,7 +213,7 @@ struct AskJupiterBar: View {
                         .accessibilityIdentifier("jupiter.send")
                     }
                 }
-                .animation(SD.Motion.quick, value: canSubmit)
+                .sdAnimation(SD.Motion.quick, value: canSubmit)
             }
             .padding(.leading, SD.Space.md)
             // The send button's 44 pt target carries 7 pt of its own margin, so the
@@ -228,7 +230,7 @@ struct AskJupiterBar: View {
                 RoundedRectangle(cornerRadius: SD.Radius.xl, style: .continuous)
                     .strokeBorder(focused ? SD.Colors.borderFocus : Color.clear, lineWidth: 1)
             )
-            .animation(SD.Motion.gentle, value: focused)
+            .sdAnimation(SD.Motion.gentle, value: focused)
             .onAppear { if autoFocus { focused = true } }
 
             if JupiterPrompt.showsCount(text) {
@@ -262,6 +264,8 @@ struct OrynNavRow: View {
         HStack(spacing: SD.Space.sm) {
             Image(systemName: icon)
                 .sdScaledFont(14, relativeTo: .subheadline, weight: .regular)
+                // Drawn in a fixed frame: past XXXL the glyph would overflow it.
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 .foregroundStyle(SD.Colors.textSecondary)
                 .frame(width: 32, height: 32)
                 .background(

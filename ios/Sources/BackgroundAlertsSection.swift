@@ -97,7 +97,9 @@ struct BackgroundAlertsSection: View {
 
                     // There is no way to read the account's settings back from
                     // this server, so say what this line is actually based on.
-                    Text(saved
+                    Text(saved && state.isDemo
+                         ? "Demo account: nothing was sent to a server, so no alerts will arrive on this channel."
+                         : saved
                          ? "Saved to your account from this phone. This server can't send saved settings back, so another phone won't show it here."
                          : (savedTopic.isEmpty
                             ? "Not saved yet. Alerts won't arrive until you tap Save."

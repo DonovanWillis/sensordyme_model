@@ -63,6 +63,8 @@ struct LocalDeviceCard: View {
         HStack(alignment: .top, spacing: SD.Space.sm) {
             Image(systemName: "video")
                 .sdScaledFont(18, relativeTo: .title3, weight: .light)
+                // Drawn in a fixed frame: past XXXL the glyph would overflow it.
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 .foregroundStyle(TrustedDevices.isLive(presence) ? SD.Colors.textSecondary : SD.Colors.textTertiary)
                 .frame(width: 40, height: 40)
                 .background(RoundedRectangle(cornerRadius: SD.Radius.md, style: .continuous).fill(SD.Colors.canvas))

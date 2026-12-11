@@ -173,6 +173,8 @@ struct PresentationModeView: View {
             Button { dismiss() } label: {
                 Image(systemName: "xmark")
                     .sdScaledFont(14, relativeTo: .subheadline, weight: .semibold)
+                    // Drawn in a fixed frame: past XXXL the glyph would overflow it.
+                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                     .foregroundStyle(SD.Colors.textPrimary)
                     .frame(width: 40, height: 40)
                     .sdFloatingSurface(Circle(), shadow: false)
