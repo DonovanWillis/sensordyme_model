@@ -276,11 +276,15 @@ struct AIConfigureView: View {
 
     /// Open text, not a box: what Jupiter understood is the thing to read.
     private func understoodSection(_ proposal: AIProposal) -> some View {
-        VStack(alignment: .leading, spacing: SD.Space.sm) {
+        let provenance = JupiterProvenance(
+            source: proposal.source, model: proposal.jupiter?.model,
+            interpretationScore: proposal.jupiter?.interpretation_confidence?.score
+        )
+        return VStack(alignment: .leading, spacing: SD.Space.sm) {
             HStack(spacing: 6) {
-                OrynMark(height: 11, color: SD.Colors.signal)
+                OrynMark(height: 11, color: provenance.kind == .model ? SD.Colors.signal : SD.Colors.textTertiary)
                     .accessibilityHidden(true)
-                SDEyebrow("Jupiter understood")
+                SDEyebrow(provenance.heading)
                     .accessibilityAddTraits(.isHeader)
             }
             Text(proposal.explanation)
@@ -288,6 +292,7 @@ struct AIConfigureView: View {
                 .foregroundStyle(SD.Colors.textPrimary)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("jupiter.explanation")
+            if provenance.kind != .unavailable { provenanceNote(provenance) }
 
             if !proposal.isCustom {
                 Label("Also switches to \(Preset.title(for: proposal.preset))",
@@ -306,6 +311,27 @@ struct AIConfigureView: View {
                 interpretationConfidenceNotice(confidence)
             }
         }
+    }
+
+    /// Who produced the reading above, and that it is a proposal from the
+    /// person's words, never an observation (JupiterProvenance).
+    private func provenanceNote(_ provenance: JupiterProvenance) -> some View {
+        VStack(alignment: .leading, spacing: SD.Space.xxs) {
+            Label {
+                Text(provenance.detail)
+            } icon: {
+                Image(systemName: provenance.kind == .model ? "text.bubble" : "info.circle")
+            }
+            if let confidence = provenance.confidence {
+                Label(confidence, systemImage: "gauge.with.dots.needle.33percent")
+            }
+            Label(JupiterProvenance.notAnObservation, systemImage: "eye.slash")
+        }
+        .font(SD.Typography.caption)
+        .foregroundStyle(provenance.kind == .keywordFallback ? SD.Colors.warning : SD.Colors.textTertiary)
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("jupiter.provenance")
     }
 
     /// Plain language for everyone; the actual reasons behind a small
