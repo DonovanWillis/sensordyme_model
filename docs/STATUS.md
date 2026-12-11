@@ -1,0 +1,37 @@
+# Engineering status (living document)
+
+Updated 2026-12-10. Branch `fix/auto-device-credential`. Labels: **measured**
+(a number from a run), **simulated** (simulator/mock/synthetic), **not tested**.
+
+## Done this cycle
+
+| Area | Change | Evidence |
+|---|---|---|
+| Notifications | Confirmed fall / security-mode breach bypass the 20 s cooldown; repeats deduped; backend and iOS share one 26-case table | tests (backend + Swift), simulated |
+| Dependencies | mediapipe 0.10.14 (removed from PyPI) -> 0.10.18; fresh installs resolve | identical model bytes; landmark parity on 300 images (docs/research/MEDIAPIPE_0_10_18_PARITY.md) |
+| Release gates | gitleaks (pre-commit + CI), yanked-pin check, Python 3.11 CI leg, pip-audit | local runs; CI jobs not yet run on GitHub |
+| Tests | xdist (`make test-fast`), Hypothesis properties, mocked pairing lifecycle, Playwright e2e tier (`make test-e2e`) | measured locally |
+| Privacy fix | Deleting an account now revokes its phones' local access and clears their records | regression tests |
+| Dashboard | 7 fixes found by the browser tier (token in URL, 401 handling, refusals shown, contrast) | e2e, headless Chromium, simulated device |
+| Tracking | Shared tracker: motion prediction + tentative patience; ID switches 200 -> 96, false tracks 144 -> 34 | synthetic benchmark (docs/research/TRACKING_BENCHMARK.md) |
+| iOS | No dead controls; loading/empty/error states; Reduce Motion everywhere; 44 pt labelled icon buttons; Ask Jupiter provenance; Dynamic Type; Increase Contrast | run.sh + simulator screenshots |
+| Data | `~/SensorDyme-Data` (configurable `SENSORDYME_DATA_ROOT`), guarded downloads, manifests, licence matrix, COCO val + Open Images subset, FiftyOne + Label Studio workflow, hard-negative pipeline, leak-proof splits | docs/datasets/ |
+| Backup | `python -m cloud.backup` (online, verified, rotated, guarded restore); Litestream template + provider comparison | tests; Fly restore not rehearsed |
+
+## Blocked or awaiting a decision
+
+* **Pi 5 + Hailo-8L unreachable**: no hardware validation of the tracker,
+  mediapipe 0.10.18, latency, thermals or deployment. Not tested.
+* **Physical iPhone**: BLE pairing, Keychain on hardware, push delivery. Not tested.
+* **Off-site database replica**: provider choice and account (docs/BACKUP.md).
+* **Restricted datasets** (UR Fall, NTU RGB+D, Le2i, State Farm for commercial
+  use, ...): need licence permission (docs/datasets/LICENSING_MATRIX.md).
+
+## Rollback
+
+Every change above is a normal commit on this branch; revert the specific
+commit. Device-side behaviour changes in this cycle: the shared tracker
+defaults (revert `core/tracking.py` or set `tracking: {motion: false,
+tentative_patience: null}` in the device config) and mediapipe 0.10.18
+(the 0.10.14 wheel is no longer installable from PyPI, so rolling back needs
+the archived wheel).

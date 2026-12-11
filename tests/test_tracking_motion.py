@@ -1,5 +1,5 @@
 """The shared tracker's motion prediction, tentative patience, and the measured-
-but-off options (two-stage association, Hungarian assignment), plus a small
+but-off option (two-stage association), plus a small
 benchmark regression: the default tracker must keep beating the old matcher on
 identity switches and false tracks (docs/research/TRACKING_BENCHMARK.md).
 
@@ -85,11 +85,10 @@ def test_two_stage_lets_a_low_score_box_continue_a_track_and_optionally_start_no
 
 
 def test_options_are_validated():
-    with pytest.raises(ValueError, match="assignment"):
-        ObjectTracker(assignment="auction")
     with pytest.raises(ValueError, match="tentative_patience"):
         ObjectTracker(tentative_patience=0)
-    ObjectTracker(assignment="hungarian").update([("person", _person(1), 0.9)], 0.0)
+    with pytest.raises(TypeError):
+        ObjectTracker(assignment="hungarian")  # type: ignore[call-arg]  # removed: measured worse
 
 
 def test_metrics_count_a_swap_and_a_fragment():
@@ -111,3 +110,15 @@ def test_the_default_tracker_beats_the_old_matcher_on_the_benchmark():
     assert new["false_tracks"] < old["false_tracks"]
     assert new["idf1"] > old["idf1"]
     assert new["misses"] <= old["misses"] * 1.03
+
+
+def test_device_config_reaches_the_tracker_and_a_typo_never_stops_the_device():
+    from core import perception as pc
+
+    engine = pc.PerceptionEngine(tracking={"motion": False, "tentative_patience": None})
+    assert engine.tracker.motion is False and engine.tracker.tentative_patience is None
+    assert engine.tracking_config_error is None
+    bad = pc.PerceptionEngine(tracking={"motoin": False})
+    assert bad.tracker.motion is True and "motoin" in (bad.tracking_config_error or "")
+    worse = pc.PerceptionEngine(tracking={"tentative_patience": 0})
+    assert worse.tracker.tentative_patience == 1 and worse.tracking_config_error

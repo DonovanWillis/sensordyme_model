@@ -506,10 +506,10 @@ class BoxTracker:
 #     confidences (`raw_confidence` is the latest). ConfidenceGate adds an
 #     enter/exit hysteresis band on top for consumers with a floor
 #
-# Options measured but off by default: `two_stage` (ByteTrack's association:
+# Option measured but off by default: `two_stage` (ByteTrack's association:
 # confident boxes first, then low-score boxes may only continue a track they
-# overlap; with `low_births=False` they never start one) and
-# `assignment="hungarian"`. See the SHARED_MOTION note for the numbers.
+# overlap; with `low_births=False` they never start one). See the
+# SHARED_MOTION note for the numbers.
 #
 # Failure mode, stated: no appearance model. Two same-label boxes that cross
 # can still swap ids (far less often with motion), and someone who leaves for longer than lost_grace_s comes back
@@ -653,18 +653,15 @@ class ObjectTracker:
                  confirm_hits: int = SHARED_CONFIRM_HITS, lost_grace_s: float = SHARED_LOST_GRACE_S,
                  max_tracks: int = SHARED_MAX_TRACKS, max_detections: int = SHARED_MAX_DETECTIONS,
                  confidence_alpha: float = SHARED_CONFIDENCE_ALPHA, motion: bool = SHARED_MOTION,
-                 two_stage: bool = False, assignment: str = "greedy",
+                 two_stage: bool = False,
                  high_confidence: float = TWO_STAGE_HIGH_CONFIDENCE, low_births: bool = True,
                  tentative_patience: Optional[int] = SHARED_TENTATIVE_PATIENCE) -> None:
         if max_tracks < 1 or max_detections < 1 or confirm_hits < 1:
             raise ValueError("max_tracks, max_detections and confirm_hits must be >= 1")
         if not 0.0 < confidence_alpha <= 1.0:
             raise ValueError("confidence_alpha must be in (0, 1]")
-        if assignment not in ("greedy", "hungarian"):
-            raise ValueError("assignment must be 'greedy' or 'hungarian'")
         self.motion = bool(motion)
         self.two_stage = bool(two_stage)
-        self.assignment = assignment
         self.high_confidence = float(high_confidence)
         #: With two_stage, may a low-confidence detection that continued no track
         #: start a new one? (ByteTrack: no.) A detection left without a track
@@ -771,34 +768,22 @@ class ObjectTracker:
             ids[i] = track_id
         return used_tracks
 
-    def _assign(self, pairs: list[tuple[float, int, int]]) -> list[tuple[float, int, int]]:
-        """Greedy cheapest-first, or minimum total cost (Hungarian). Deterministic."""
-        if self.assignment == "greedy" or len(pairs) <= 1:
-            pairs.sort()
-            taken_t: set[int] = set()
-            taken_d: set[int] = set()
-            out = []
-            for cost, track_id, i in pairs:
-                if track_id in taken_t or i in taken_d:
-                    continue
-                taken_t.add(track_id)
-                taken_d.add(i)
-                out.append((cost, track_id, i))
-            return out
-        import numpy as np
-        from scipy.optimize import linear_sum_assignment
-
-        track_ids = sorted({p[1] for p in pairs})
-        det_ids = sorted({p[2] for p in pairs})
-        rows = {t: r for r, t in enumerate(track_ids)}
-        cols = {d: c for c, d in enumerate(det_ids)}
-        invalid = 1e6
-        matrix = np.full((len(track_ids), len(det_ids)), invalid)
+    @staticmethod
+    def _assign(pairs: list[tuple[float, int, int]]) -> list[tuple[float, int, int]]:
+        """Greedy cheapest-first, ties by track id then detection index. Deterministic.
+        (Minimum-total-cost Hungarian assignment was measured worse with this
+        mixed IoU/centre cost: docs/research/TRACKING_BENCHMARK.md.)"""
+        pairs.sort()
+        taken_t: set[int] = set()
+        taken_d: set[int] = set()
+        out = []
         for cost, track_id, i in pairs:
-            matrix[rows[track_id], cols[i]] = cost
-        r_idx, c_idx = linear_sum_assignment(matrix)
-        return [(float(matrix[r, c]), track_ids[r], det_ids[c]) for r, c in zip(r_idx, c_idx, strict=True)
-                if matrix[r, c] < invalid]
+            if track_id in taken_t or i in taken_d:
+                continue
+            taken_t.add(track_id)
+            taken_d.add(i)
+            out.append((cost, track_id, i))
+        return out
 
     def _matched(self, track: _LiveTrack, box: Box, conf: float, now: float) -> None:
         if self.motion:

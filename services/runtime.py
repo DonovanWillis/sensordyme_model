@@ -365,8 +365,14 @@ class DeviceRuntime:
         # all read. The boot module was built before the engine existed, so its
         # full-frame models are adopted now; later builds are adopted as made.
         perception_cfg = config.get("perception") if isinstance(config.get("perception"), dict) else {}
+        tracking_cfg = perception_cfg.get("tracking")
         self._perception_engine = pc.PerceptionEngine(
-            max_age_s=float(perception_cfg.get("max_age_s", pc.DEFAULT_MAX_AGE_S)))
+            max_age_s=float(perception_cfg.get("max_age_s", pc.DEFAULT_MAX_AGE_S)),
+            # Shared tracker tuning, e.g. {motion: false, tentative_patience: null}
+            # restores the pre-2026-12-10 matcher (docs/research/TRACKING_BENCHMARK.md).
+            tracking=tracking_cfg if isinstance(tracking_cfg, dict) else None)
+        if self._perception_engine.tracking_config_error:
+            log.warning("%s", self._perception_engine.tracking_config_error)
         self.perception.set_detector_loader(self._load_shared_detector)
         self.perception.adopt(module)
         # M8.5 (M84-5): a model file main.py refused at boot (sha256 not its registry

@@ -3,8 +3,9 @@
 **Decision:** the device's shared `ObjectTracker` (core/tracking.py) now predicts
 motion (constant velocity, alpha-beta filtered centre, damped extrapolation) and
 drops a tentative track after one missed detector run. ByteTrack's two-stage
-association and Hungarian assignment are implemented as options and are **off**
-by default, for the measured reasons below. No new runtime dependency.
+association is an option, **off** by default; Hungarian assignment was measured
+(row C, from commit 10103e1) and then removed from the device code, since it was
+worse and would have made scipy a direct device dependency. No new runtime dependency.
 
 ## Method
 

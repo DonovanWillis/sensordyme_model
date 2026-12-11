@@ -543,7 +543,14 @@ class PerceptionEngine:
         self._clock = clock
         #: The device's one object tracker (core/tracking.py); `tracking` passes
         #: its tuning (iou_min, lost_grace_s, max_tracks, ...).
-        self.tracker = ObjectTracker(**dict(tracking or {}))
+        #: A bad key or value (a config typo) never stops the device: the tracker
+        #: falls back to its defaults and `tracking_config_error` says why.
+        self.tracking_config_error: Optional[str] = None
+        try:
+            self.tracker = ObjectTracker(**dict(tracking or {}))
+        except (TypeError, ValueError) as exc:
+            self.tracking_config_error = f"perception.tracking ignored: {exc}"[:200]
+            self.tracker = ObjectTracker()
         self._lock = threading.RLock()
         self._components = {name: _Component(name) for name in COMPONENTS}
         self._wrapped: dict[int, tuple[Any, Any]] = {}  # id(model or graph) -> (it, its proxy)

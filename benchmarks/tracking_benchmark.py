@@ -72,13 +72,12 @@ class _SupervisionByteTrack:
 
 def candidates(rate_hz: float) -> dict[str, Callable[[], object]]:
     def a(**kw):
-        base = {"motion": False, "two_stage": False, "assignment": "greedy", "tentative_patience": None}
+        base = {"motion": False, "two_stage": False, "tentative_patience": None}
         return lambda: _ObjectTrackerAdapter(**{**base, **kw})
 
     out: dict[str, Callable[[], object]] = {
         "A previous device matcher (greedy IoU/centre)": a(),
         "B + motion": a(motion=True),
-        "C + motion + hungarian": a(motion=True, assignment="hungarian"),
         "D + motion + two-stage": a(motion=True, two_stage=True),
         "E + motion + two-stage, no low births (ByteTrack)": a(motion=True, two_stage=True, low_births=False),
         "F + motion + tentative patience 1 (NEW DEFAULT)": a(motion=True, tentative_patience=1),
