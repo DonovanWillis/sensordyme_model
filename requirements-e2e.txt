@@ -1,0 +1,21 @@
+# SensorDyme browser acceptance tier (tests/e2e/, `make test-e2e`).
+#
+# Developer machine and CI only; never on the device. Installed ON TOP OF
+# requirements.txt, cloud/requirements.txt and requirements-dev.txt (pytest and
+# pytest-timeout come from there):
+#
+#   uv pip install --python .venv/bin/python -r requirements-e2e.txt
+#   .venv/bin/python -m playwright install --only-shell chromium    # ~210 MB, headless only
+#
+# On Linux add --with-deps to the second command for Chromium's system libraries.
+# Pins are exact, transitive dependencies included. The Playwright version
+# decides which Chromium build it drives: bump it deliberately, then re-run
+# `playwright install`.
+
+playwright==1.66.0
+pytest-playwright==0.10.0
+
+# transitive
+greenlet==3.5.6
+python-slugify==9.2.1
+text-unidecode==1.3

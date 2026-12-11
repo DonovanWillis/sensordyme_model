@@ -164,6 +164,16 @@ test-cov: ## Run the tests with a coverage report over the decision-making code
 	@echo "on purpose — including them inflates the number without telling you"
 	@echo "anything about whether a fall still gets detected."
 
+# Browser acceptance tier: simulated device, real server, headless Chromium
+# (tests/e2e/conftest.py). Opt-in: `make test` skips these. One-time setup:
+#   uv pip install --python .venv/bin/python -r requirements-e2e.txt
+#   .venv/bin/python -m playwright install --only-shell chromium
+# Traces of failed journeys land in data/e2e-results (gitignored).
+.PHONY: test-e2e
+test-e2e: ## Browser acceptance journeys (Playwright, headless Chromium, simulated device; needs requirements-e2e.txt)
+	PYTHONDONTWRITEBYTECODE=1 MPLBACKEND=Agg $(VENV)/python -m pytest -q -p no:cacheprovider -rs \
+		-m e2e --browser chromium --tracing retain-on-failure --output data/e2e-results tests/e2e
+
 # The quick loop on a non-Mac machine (docs/DEVELOPER_SETUP.md): the backend +
 # device files listed in scripts/dev/backend_tests.txt, which
 # scripts/dev/bootstrap_python.sh also runs as its smoke test. With a venv outside
