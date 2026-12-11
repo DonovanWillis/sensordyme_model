@@ -363,7 +363,7 @@ struct AIViewChrome: View {
         }
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         .accessibilityShowsLargeContentViewer()
-        .animation(.easeOut(duration: 0.2), value: summary.key)
+        .sdAnimation(.easeOut(duration: 0.2), value: summary.key)
     }
 }
 

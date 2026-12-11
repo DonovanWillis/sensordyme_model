@@ -42,8 +42,7 @@ struct SDRowButtonStyle: ButtonStyle {
             .contentShape(Rectangle())
             // No fade on the press itself: the highlight has to appear at once
             // to read as acknowledgement. The release can settle.
-            .animation(configuration.isPressed ? nil : SD.Motion.quick,
-                       value: configuration.isPressed)
+            .sdAnimation(configuration.isPressed ? nil : SD.Motion.quick, value: configuration.isPressed)
     }
 }
 

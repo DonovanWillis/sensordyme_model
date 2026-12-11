@@ -133,6 +133,8 @@ struct AuthView: View {
                             .sdScaledFont(14, relativeTo: .subheadline)
                             .foregroundStyle(SD.Colors.textTertiary)
                             .frame(width: 32, height: 32)
+                            // 32 pt as drawn; 44 pt to touch.
+                            .frame(width: 44, height: 44)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -197,8 +199,8 @@ struct AuthView: View {
                 .padding(.top, SD.Space.xs)
             }
         }
-        .animation(SD.Motion.standard, value: errorMessage)
-        .animation(SD.Motion.standard, value: isSignup)
+        .sdAnimation(SD.Motion.standard, value: errorMessage)
+        .sdAnimation(SD.Motion.standard, value: isSignup)
     }
 
     // MARK: Alternatives
@@ -206,7 +208,7 @@ struct AuthView: View {
     private var alternatives: some View {
         VStack(spacing: SD.Space.md) {
             Button {
-                withAnimation(SD.Motion.standard) {
+                sdWithAnimation(SD.Motion.standard) {
                     isSignup.toggle()
                     errorMessage = nil
                 }

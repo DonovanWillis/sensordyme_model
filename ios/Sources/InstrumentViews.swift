@@ -41,7 +41,7 @@ struct ConnectingHairline: View {
         .clipped()
         .onAppear {
             guard !reduceMotion else { return }
-            withAnimation(.easeInOut(duration: 1.4).repeatForever(autoreverses: false)) { travel = true }
+            withAnimation(SD.Motion.resolved(.easeInOut(duration: 1.4).repeatForever(autoreverses: false), reduceMotion: reduceMotion)) { travel = true }
         }
         .accessibilityHidden(true)
     }

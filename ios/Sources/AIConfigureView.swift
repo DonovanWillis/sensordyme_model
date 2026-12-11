@@ -871,7 +871,7 @@ struct AIConfigureView: View {
                 let result = try await thinkingProgress.track {
                     try await state.backend.aiConfigure(deviceID: device.id, prompt: request)
                 }
-                withAnimation(SD.Motion.standard) { proposal = result }
+                sdWithAnimation(SD.Motion.standard) { proposal = result }
             } catch {
                 errorMessage = error.localizedDescription
             }
@@ -895,7 +895,7 @@ struct AIConfigureView: View {
                     rulesActive: result.rulesActive,
                     additive: MonitoringStatusPresentation.rulesAdditive(device.status)
                 )
-                withAnimation(SD.Motion.standard) {
+                sdWithAnimation(SD.Motion.standard) {
                     // Every rule the backend could not run goes under "Not yet
                     // possible", with its reason.
                     let known = Set(self.proposal?.unsupported.map(\.id) ?? [])

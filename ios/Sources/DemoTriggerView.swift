@@ -53,8 +53,12 @@ struct DemoTriggerView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Reset") { notifier.resetAnnounced() }
+                    // Clears the 20 s alert cooldown, so the next rehearsal
+                    // notifies at once. Said in full: "Reset" alone read as
+                    // "delete the demo events".
+                    Button("Reset cooldown") { notifier.resetAnnounced() }
                         .font(SD.Typography.caption)
+                        .accessibilityHint("Lets the next rehearsal notify straight away")
                 }
             }
             .task { await notifier.refreshAuthorization() }
@@ -121,10 +125,12 @@ struct DemoTriggerView: View {
                     } else if fired == scenario.id {
                         Image(systemName: "checkmark.circle.fill")
                             .foregroundStyle(SD.Colors.success)
+                            .accessibilityLabel("Sent")
                     } else {
                         Image(systemName: "play.fill")
                             .font(.caption)
                             .foregroundStyle(SD.Colors.accent)
+                            .accessibilityHidden(true)
                     }
                 }
             }

@@ -351,7 +351,7 @@ struct LiveCameraView: View {
                 .onChanged { drag = $0.translation.height }
                 .onEnded { value in
                     if value.translation.height > 120 { dismiss() } else {
-                        withAnimation(SD.Motion.standard) { drag = 0 }
+                        sdWithAnimation(SD.Motion.standard) { drag = 0 }
                     }
                 }
         )

@@ -21,6 +21,10 @@ struct ZoneEditorView: View {
     @State private var editing = false
     @State private var loading = true
     @State private var errorMessage: String?
+    /// The stored areas could not be read. Saving posts the WHOLE list, so
+    /// drawing from an empty list here would replace the areas the device
+    /// already has: nothing can be added or removed until a load succeeds.
+    @State private var loadFailed = false
     @State private var saving = false
     @StateObject private var saveProgress = ProgressTracker()
     /// The live picture's real width / height, reported by the feed once a
@@ -40,7 +44,7 @@ struct ZoneEditorView: View {
                     } else {
                         zoneList
                     }
-                    if let errorMessage {
+                    if let errorMessage, !loadFailed {
                         Label(errorMessage, systemImage: "exclamationmark.circle.fill")
                             .font(SD.Typography.callout)
                             .foregroundStyle(SD.Colors.danger)
@@ -57,7 +61,7 @@ struct ZoneEditorView: View {
                     Button("Done") { dismiss() }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    if !editing {
+                    if !editing && !loading && !loadFailed {
                         Button { startDrawing() } label: { Label("Add", systemImage: "plus") }
                     }
                 }
@@ -181,6 +185,13 @@ struct ZoneEditorView: View {
     @ViewBuilder private var zoneList: some View {
         if loading {
             SDLoadingState(message: "Loading areas…")
+        } else if loadFailed {
+            SDErrorState(
+                title: "Couldn't load this camera's areas",
+                message: (errorMessage ?? "The server didn't answer.")
+                    + " Areas can't be changed until they load, so the ones already saved aren't overwritten.",
+                retry: { await load() }
+            )
         } else if zones.isEmpty {
             SDEmptyState(
                 icon: "square.dashed",
@@ -211,9 +222,12 @@ struct ZoneEditorView: View {
                                 remove(zone)
                             } label: {
                                 Image(systemName: "trash")
+                                    .frame(minWidth: 44, minHeight: 44)
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                             .foregroundStyle(SD.Colors.danger)
+                            .accessibilityLabel("Remove \(zone.name)")
                         }
                         if zone.id != zones.last?.id {
                             Divider().overlay(SD.Colors.border)
@@ -238,11 +252,11 @@ struct ZoneEditorView: View {
         draft = []
         draftName = ""
         draftKind = "restricted"
-        withAnimation(SD.Motion.standard) { editing = true }
+        sdWithAnimation(SD.Motion.standard) { editing = true }
     }
 
     private func cancelDrawing() {
-        withAnimation(SD.Motion.standard) { editing = false }
+        sdWithAnimation(SD.Motion.standard) { editing = false }
         draft = []
     }
 
@@ -253,7 +267,7 @@ struct ZoneEditorView: View {
         // rule naming it ambiguous.
         var updated = zones.filter { $0.name != name }
         updated.append(MonitorZone.from(points: draft, name: name, kind: draftKind))
-        persist(updated) { withAnimation(SD.Motion.standard) { editing = false } }
+        persist(updated) { sdWithAnimation(SD.Motion.standard) { editing = false } }
     }
 
     private func remove(_ zone: MonitorZone) {
@@ -282,10 +296,12 @@ struct ZoneEditorView: View {
         do {
             zones = try await state.backend.zones(deviceID: device.id)
             errorMessage = nil
+            loadFailed = false
         } catch let error as APIError where error.isAuthFailure {
             state.expireSession(error.message)
         } catch {
             errorMessage = error.localizedDescription
+            loadFailed = true
         }
         loading = false
     }

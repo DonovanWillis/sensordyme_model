@@ -20,7 +20,7 @@ struct SetupDebugPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: SD.Space.xs) {
             Button {
-                withAnimation(SD.Motion.standard) { expanded.toggle() }
+                sdWithAnimation(SD.Motion.standard) { expanded.toggle() }
             } label: {
                 HStack(spacing: SD.Space.xxs) {
                     Image(systemName: expanded ? "chevron.down" : "chevron.right")

@@ -43,7 +43,7 @@ struct SDProgress: View {
                     .transition(.scale(scale: 0.6).combined(with: .opacity))
             }
         }
-        .animation(SD.Motion.standard, value: phase)
+        .sdAnimation(SD.Motion.standard, value: phase)
         .accessibilityLabel(label)
         // A tick that is only a colour is invisible to a colour-blind user and
         // silent to VoiceOver; the state is always announced.

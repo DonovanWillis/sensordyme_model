@@ -28,7 +28,7 @@ struct SurroundingDetections: View {
         SDCard {
             VStack(alignment: .leading, spacing: SD.Space.sm) {
                 Button {
-                    withAnimation(SD.Motion.standard) { expanded.toggle() }
+                    sdWithAnimation(SD.Motion.standard) { expanded.toggle() }
                 } label: {
                     HStack {
                         VStack(alignment: .leading, spacing: 1) {
