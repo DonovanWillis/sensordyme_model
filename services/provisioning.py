@@ -498,6 +498,9 @@ class ProvisioningService:
         # M12 sd-local-v1: a proven phone may enrol its key for local access.
         authority = getattr(self, "local_authority", None)
         self._pop.enroller = (lambda key, name: authority.enroll(key, name, "ble")) if authority else None
+        # sd-bind-v1 / sd-claim-v1 (docs/PAIRING_BACKEND_BINDING.md §4), set by the runtime.
+        self._pop.backend_info = getattr(self, "backend_info", None)
+        self._pop.cloud_key = getattr(self, "cloud_key", None)
         return self._pop
 
     def _open_ble_window(self) -> None:

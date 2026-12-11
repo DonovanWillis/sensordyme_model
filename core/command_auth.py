@@ -96,7 +96,7 @@ def hkdf_sha256(ikm: bytes, salt: bytes, info: bytes, length: int = 32) -> bytes
 class DeviceKey:
     """One device key and what is derived from it. The repr names only the key id."""
 
-    __slots__ = ("_command", "_request", "kid")
+    __slots__ = ("_claim", "_command", "_request", "kid")
 
     def __init__(self, secret: str) -> None:
         raw = str(secret or "").encode()
@@ -105,6 +105,8 @@ class DeviceKey:
         self.kid = hkdf_sha256(raw, _SALT, b"key-id", 8).hex()
         self._request = hkdf_sha256(raw, _SALT, b"request-mac", 32)
         self._command = hkdf_sha256(raw, _SALT, b"command-mac", 32)
+        # sd-claim-v1 (docs/PAIRING_BACKEND_BINDING.md §4.2): same salt, own label.
+        self._claim = hkdf_sha256(raw, _SALT, b"claim-attest", 32)
 
     def __repr__(self) -> str:
         return f"DeviceKey(kid={self.kid})"
@@ -356,3 +358,63 @@ def verify_clock(keyring: Keyring, answer, *, request_nonce: str) -> int:
     if not hmac.compare_digest(answer["rn"], request_nonce):
         raise AuthError("stale_response")
     return server_time
+
+
+# ------------------------------------------------------------------ sd-bind-v1 / sd-claim-v1
+# docs/PAIRING_BACKEND_BINDING.md. Separate contracts on the same per-device key
+# (own HKDF label or own MAC label), so nothing above changes meaning.
+BIND_CONTRACT = "sd-bind-v1"
+CLAIM_CONTRACT = "sd-claim-v1"
+_CHALLENGE = re.compile(r"^[0-9a-f]{64}$")
+_BACKEND_ID = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
+_HARDWARE_ID = re.compile(r"^SD-(SIM-)?[0-9A-F]{8}$")
+
+
+def is_claim_challenge(value) -> bool:
+    """64 lowercase hex: the only challenge shape either side accepts."""
+    return isinstance(value, str) and bool(_CHALLENGE.fullmatch(value))
+
+
+def claim_tag(key: DeviceKey, device_id: str, challenge: str) -> str:
+    """sd-claim-v1: HMAC(claim_key, "sd-claim-v1\nattest\n<device_id>\n<kid>\n<challenge>")."""
+    if not is_claim_challenge(challenge) or not _HARDWARE_ID.fullmatch(str(device_id)):
+        raise ValueError("bad challenge or device id")
+    return _mac(key._claim, (CLAIM_CONTRACT, "attest", device_id, key.kid, challenge))
+
+
+def verify_claim_tag(key: DeviceKey, device_id: str, challenge: str, tag) -> bool:
+    if not isinstance(tag, str) or not _SIG.fullmatch(tag):
+        return False
+    try:
+        expected = claim_tag(key, device_id, challenge)
+    except ValueError:
+        return False
+    return hmac.compare_digest(expected, tag)
+
+
+def sign_backend_id(key: DeviceKey, *, request_nonce: str, backend_id: str) -> dict:
+    """`backend_auth` for an ingest response (§4.4): this backend's id, bound to
+    the request it answers, under the command key."""
+    if not _NONCE.fullmatch(request_nonce) or not _BACKEND_ID.fullmatch(str(backend_id)):
+        raise ValueError("bad request nonce or backend id")
+    answer = {"v": BIND_CONTRACT, "kid": key.kid, "rn": request_nonce, "id": backend_id}
+    answer["sig"] = _mac(key._command, (BIND_CONTRACT, "backend", key.kid, request_nonce, backend_id))
+    return answer
+
+
+def verify_backend_id(keyring: Keyring, answer, *, request_nonce: str) -> str:
+    """The backend id in a signed `backend_auth`, or AuthError."""
+    if not isinstance(answer, dict):
+        raise AuthError("malformed", "backend_auth is not an object")
+    if answer.get("v") != BIND_CONTRACT:
+        raise AuthError("unsupported_version", str(answer.get("v"))[:32])
+    for name, pattern in (("kid", _KID), ("rn", _NONCE), ("sig", _SIG), ("id", _BACKEND_ID)):
+        if not isinstance(answer.get(name), str) or not pattern.fullmatch(answer[name]):
+            raise AuthError("malformed", name)
+    key = keyring.for_kid(answer["kid"])
+    expected = _mac(key._command, (BIND_CONTRACT, "backend", key.kid, answer["rn"], answer["id"]))
+    if not hmac.compare_digest(expected, answer["sig"]):
+        raise AuthError("bad_signature")
+    if not hmac.compare_digest(answer["rn"], request_nonce):
+        raise AuthError("stale_response")
+    return answer["id"]

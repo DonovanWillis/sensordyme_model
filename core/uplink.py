@@ -93,6 +93,28 @@ _ENVELOPE_ID_MEMORY = 256
 #: The logical path a signed ingest request covers (docs/DEVICE_AUTH_CONTRACT.md):
 #: never the URL's own path, so a reverse proxy's prefix does not break the tag.
 _INGEST_PATH = "/v1/ingest"
+#: How often an unchanged backend binding has its `seen_at` refreshed on disk.
+_BINDING_REFRESH_S = 3600.0
+
+
+def read_backend_binding(path) -> Optional[dict]:
+    """data/backend_binding.json (docs/PAIRING_BACKEND_BINDING.md §3), or None.
+
+    {"v": 1, "url", "id", "seen_at"}: the backend this device last confirmed
+    through a SIGNED answer (§4.4). Anything unreadable or misshapen is None:
+    "never confirmed" is an answer, a crash is not.
+    """
+    try:
+        doc = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return None
+    if not isinstance(doc, dict) or doc.get("v") != 1:
+        return None
+    if not isinstance(doc.get("url"), str) or not isinstance(doc.get("id"), str):
+        return None
+    seen = doc.get("seen_at")
+    return {"v": 1, "url": doc["url"], "id": doc["id"],
+            "seen_at": seen if isinstance(seen, (int, float)) and not isinstance(seen, bool) else None}
 
 
 def backoff_delay(failures: int, base_s: float, cap_s: float = BACKOFF_CAP_S,
@@ -270,6 +292,10 @@ class CloudUplink:
         self.restored_events = 0
         if self._spool_path is not None:
             self._load_spool()
+        #: sd-bind-v1 (§3): where the confirmed backend id is kept; None = memory only.
+        binding = config.get("binding_path")
+        self._binding_path: Optional[Path] = Path(str(binding)) if binding else None
+        self._binding: Optional[dict] = read_backend_binding(self._binding_path) if self._binding_path else None
         self._init_command_auth(config)
         import requests  # already a dependency (VLM judge backends)
 
@@ -415,6 +441,43 @@ class CloudUplink:
         self._last_rejection = None
         self._command_verified = True
         return command
+
+    def backend_binding(self) -> Optional[dict]:
+        """The backend this device has confirmed (§3): {"v", "url", "id", "seen_at"}, or None."""
+        binding = self._binding
+        if binding is None or binding.get("url") != self._base_url:
+            return None
+        return dict(binding)
+
+    def _learn_backend_id(self, data: dict, nonce: Optional[str]) -> None:
+        """Record the backend id from a 2xx ingest answer, only if the backend
+        signed it for THIS request with this device's key (§4.4). Never raises."""
+        answer = data.get("backend_auth") if isinstance(data, dict) else None
+        if answer is None or self._keyring is None or nonce is None:
+            return
+        try:
+            backend_id = auth.verify_backend_id(self._keyring, answer, request_nonce=nonce)
+        except auth.AuthError as exc:
+            print(f"cloud_uplink: ignored an unverifiable backend id ({exc.reason})")
+            return
+        now = time.time()
+        old = self._binding
+        same = old is not None and old.get("url") == self._base_url and old.get("id") == backend_id
+        if same and now - float(old.get("seen_at") or 0) < _BINDING_REFRESH_S:
+            return
+        if old is not None and old.get("url") == self._base_url and old.get("id") != backend_id:
+            # Ids are public (they are in /v1/health and the mDNS record).
+            print(f"cloud_uplink: backend_id_changed {old.get('id')} -> {backend_id} at {self._base_url}")
+        elif not same:
+            print(f"cloud_uplink: backend {backend_id} confirmed at {self._base_url}")
+        binding = {"v": 1, "url": self._base_url, "id": backend_id, "seen_at": int(now)}
+        self._binding = binding
+        if self._binding_path is not None:
+            from core.config_lkg import atomic_write_bytes
+
+            body = json.dumps(binding, sort_keys=True).encode("utf-8")
+            if not atomic_write_bytes(self._binding_path, body, mode=0o600):
+                print(f"cloud_uplink: could not write {self._binding_path}; the backend id is kept in memory")
 
     def _learn_clock_offset(self, exc, nonce: Optional[str]) -> None:
         """Adopt the backend's clock for request timestamps after a clock_skew refusal.
@@ -861,6 +924,7 @@ class CloudUplink:
             if not isinstance(command, dict):
                 command = {}
             command = self._authenticated_command(data, command, nonce, health)
+            self._learn_backend_id(data, nonce)
             preset = command.get("set_preset")
             if isinstance(preset, str) and 0 < len(preset) <= MAX_PRESET_COMMAND_LEN:
                 with self._lock:
