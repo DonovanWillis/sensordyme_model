@@ -52,6 +52,9 @@ targets:
         NSBonjourServices: [_sensordyme._tcp, _sensordyme-api._tcp]
         # Bluetooth: provisioning the device's Wi-Fi when it has no network yet
         NSBluetoothAlwaysUsageDescription: ORYN EDGE uses Bluetooth to set up your SensorDyme's Wi-Fi connection.
+        # Camera: scanning the setup-code QR on the device's label
+        # (docs/PAIRING_BACKEND_BINDING.md §6.3). Typing the code still works without it.
+        NSCameraUsageDescription: ORYN EDGE uses the camera to scan the setup code on your SensorDyme's label.
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.sensordyme.app

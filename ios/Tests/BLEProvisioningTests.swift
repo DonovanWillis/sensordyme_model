@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 
 // Run with ios/Tests/run.sh
-// run.sh deps: BLETransport BLEPoPFlow BLEProofOfPossession ProvisioningStatus LocalAccess
+// run.sh deps: BLETransport BLEPoPFlow BLEProofOfPossession ProvisioningStatus LocalAccess SDBind
 //
 // BLEProvisioner over a scripted link: the logic CoreBluetooth used to hide
 // (identify, prove, lockout, send, outcome, drops) without a radio.
@@ -38,6 +38,13 @@ final class ScriptedDevice: BLETransport {
     private(set) var joined: [String] = []
     private var keys: BLEProofOfPossession.SessionKeys?
     private var proven = false
+    /// sd-bind-v1: false for an older device ("unknown op").
+    var bindSupported = true
+    var backendURL: String? = "https://backend.example"
+    var backendID: String? = "bk_test"
+    /// The device's cloud key material (test value only).
+    let deviceIKM = "scripted-test-ikm-0123456789"
+    private var lastBindN = 0
     private var attempt = 0
     private var characteristics: Set<ProvisioningCharacteristic> {
         auth == "pop" ? Set(ProvisioningCharacteristic.allCases) : Set(ProvisioningCharacteristic.allCases).subtracting([.auth])
@@ -101,6 +108,7 @@ final class ScriptedDevice: BLETransport {
                 codeKey: try! BLEProofOfPossession.codeKey(code: code, deviceID: deviceID), deviceID: deviceID,
                 nonceApp: na, nonceDevice: nd)
             proven = false
+            lastBindN = 0
             return json(["op": "challenge", "v": 1, "id": deviceID, "nd": nd.base64EncodedString()])
         case "proof":
             guard let keys, Data(base64Encoded: msg["tag"] as! String) == BLEProofOfPossession.appProof(keys) else {
@@ -111,6 +119,36 @@ final class ScriptedDevice: BLETransport {
             }
             proven = true
             return json(["op": "proven", "tag": BLEProofOfPossession.deviceProof(keys).base64EncodedString()])
+        case "bind" where bindSupported:
+            // docs/PAIRING_BACKEND_BINDING.md §4.3, as services/ble_pop.py answers it.
+            guard let keys,
+                  let iv = (msg["iv"] as? String).flatMap({ Data(base64Encoded: $0) }),
+                  let ct = (msg["ct"] as? String).flatMap({ Data(base64Encoded: $0) }),
+                  let box = try? AES.GCM.SealedBox(nonce: AES.GCM.Nonce(data: iv), ciphertext: ct.dropLast(16), tag: ct.suffix(16)),
+                  let plain = try? AES.GCM.open(box, using: keys.enc, authenticating: SDBind.requestAAD + keys.transcript),
+                  let request = try? JSONSerialization.jsonObject(with: plain) as? [String: Any],
+                  let n = request["n"] as? Int
+            else { return json(["op": "error", "error": "malformed"]) }
+            var answer: [String: Any]
+            if n <= lastBindN {
+                answer = ["t": "error", "code": "replayed"]
+            } else if request["t"] as? String == "backend?" {
+                answer = ["t": "backend", "v": 1, "device_id": deviceID, "kid": SDBind.kid(deviceKey: deviceIKM),
+                          "url": backendURL ?? NSNull(), "backend_id": backendID ?? NSNull(), "seen_at": NSNull()]
+            } else if request["t"] as? String == "attest", let challenge = request["challenge"] as? String {
+                answer = ["t": "attestation", "v": 1, "device_id": deviceID, "kid": SDBind.kid(deviceKey: deviceIKM),
+                          "challenge": challenge,
+                          "tag": SDBind.claimTag(deviceKey: deviceIKM, deviceID: deviceID, challenge: challenge)]
+            } else {
+                answer = ["t": "error", "code": "unknown_request"]
+            }
+            lastBindN = max(lastBindN, n)
+            answer["n"] = n
+            let replyIV = Data((0..<12).map { _ in UInt8.random(in: 0...255) })
+            let sealed = try! AES.GCM.seal(SDBind.canonical(answer), using: keys.enc, nonce: AES.GCM.Nonce(data: replyIV),
+                                           authenticating: SDBind.responseAAD + keys.transcript)
+            return json(["op": "bound", "iv": replyIV.base64EncodedString(),
+                         "ct": (sealed.ciphertext + sealed.tag).base64EncodedString()])
         case "creds":
             guard proven, let keys else { return json(["op": "error", "error": "unexpected"]) }
             let iv = Data(base64Encoded: msg["iv"] as! String)!
@@ -189,6 +227,22 @@ func main() async {
     print("\nthe right code proves; credentials then go encrypted on the auth characteristic:")
     ble.prove(label: label)
     await settle("proven") { if case .proven = ble.state { return true }; return false }
+
+    print("\nsd-bind-v1 inside the proven session, before the Wi-Fi (§4.3):")
+    let backendReply = await ble.queryBackend()
+    if case .success(.backend(let info)) = backendReply {
+        check(info.url == "https://backend.example" && info.backendID == "bk_test" && info.deviceID == "SD-0A1B2C3D",
+              "the device says which backend it reports to")
+    } else { check(false, "backend? answered: \(backendReply)") }
+    let challenge = String(repeating: "c4", count: 32)
+    let attestReply = await ble.attest(challenge: challenge)
+    if case .success(.attestation(let att)) = attestReply {
+        check(att.challenge == challenge
+              && att.tag == SDBind.claimTag(deviceKey: device.deviceIKM, deviceID: "SD-0A1B2C3D", challenge: challenge),
+              "the device vouches for the challenge with its key")
+    } else { check(false, "attest answered: \(attestReply)") }
+    check(device.writes.suffix(2).map(\.1) == ["bind", "bind"], "both on the auth characteristic as op bind")
+    check({ if case .proven = ble.state { return true }; return false }(), "binding never changes the proven state")
     ble.send(ssid: "Home", password: "s3cret-pass")
     await settle("joined", timeout: 5) { if case .success(let ip) = ble.state { return ip == "192.0.2.10" }; return false }
     check(device.writes.suffix(1).map(\.1) == ["creds"] && device.writes.last?.0 == .auth, "creds on 5d1e0007")
@@ -197,8 +251,14 @@ func main() async {
     print("\na refused password keeps the link; the next try renews the handshake:")
     let second = ScriptedDevice()
     let ble2 = await connected(second)
+    check(await ble2.queryBackend() == .failure(.unsupported), "no backend? before the proof: nothing is sent")
+    check(!second.writes.contains { $0.1 == "bind" }, "not a byte")
     ble2.prove(label: label)
     await settle("proven") { if case .proven = ble2.state { return true }; return false }
+    // An older device answers "unknown op": not supported, and the proof stands.
+    second.bindSupported = false
+    check(await ble2.queryBackend() == .failure(.unsupported), "an older device: not supported")
+    check({ if case .proven = ble2.state { return true }; return false }(), "still proven: the Wi-Fi can follow")
     second.joinAccepts = false
     ble2.send(ssid: "Home", password: "wrong-pass")
     await settle("join refused, link up") {
@@ -209,7 +269,8 @@ func main() async {
     second.joinAccepts = true
     ble2.send(ssid: "Home", password: "right-pass")
     await settle("joined on the second try") { if case .success = ble2.state { return true }; return false }
-    check(second.writes.map(\.1) == ["hello", "proof", "creds", "hello", "proof", "creds"], "a fresh hello carried the retry")
+    check(second.writes.map(\.1) == ["hello", "proof", "bind", "creds", "hello", "proof", "creds"],
+          "a fresh hello carried the retry")
 
     print("\nBluetooth dropping mid-join does not blame the password:")
     let third = ScriptedDevice()

@@ -367,8 +367,11 @@ check(!BackendResolution.isStillRecovering(
 
 let givenUp = BackendResolution.failureMessage(
     attempts: BackendResolution.attemptsBeforeSuggestingManualEntry, triedHost: "10.0.0.5")
-check(givenUp.contains("Manual server address"),
-      "once automatic discovery has genuinely failed, the escape hatch IS the right advice")
+// docs/PAIRING_BACKEND_BINDING.md §6.5: the manual address moved to
+// Diagnostics → Advanced, and no error message points there any more.
+check(!givenUp.contains("Manual server address") && !givenUp.contains("enter the address"),
+      "even once automatic discovery has failed, no message tells the user to type an address")
+check(givenUp.contains("Can't reach your SensorDyme server"), "it says the true state")
 check(givenUp.contains("10.0.0.5"), "and it names what was tried")
 
 // A LAN address and a public one need different advice; that distinction already
@@ -385,8 +388,14 @@ check(!BackendResolution.failureMessage(attempts: 0, triedHost: nil).contains("S
       "still no Settings nag on the first attempt with nothing cached")
 check(BackendResolution.failureMessage(attempts: 0, triedHost: nil).contains("Looking for"),
       "and it reads as a search in progress")
-check(BackendResolution.failureMessage(attempts: 9, triedHost: nil).contains("Manual server address"),
-      "but a sustained failure with nothing to try still offers the escape")
+check(!BackendResolution.failureMessage(attempts: 9, triedHost: nil).contains("Manual server address"),
+      "a sustained failure with nothing to try says so, without sending anyone to type an address (§6.5)")
+
+// DEBUG -orynBackendAllow: a backend outside the list is never used.
+check(BackendResolution.allowedByList("bk_a", allow: nil), "no list: everything allowed (every Release build)")
+check(BackendResolution.allowedByList("bk_a", allow: ["bk_a", "bk_b"]), "a listed id is allowed")
+check(!BackendResolution.allowedByList("bk_real", allow: ["bk_a"]), "an unlisted id (the real backend) is not")
+check(!BackendResolution.allowedByList(nil, allow: ["bk_a"]), "an id-less backend cannot prove it is listed")
 
 // Local Network permission is the one cause retrying can never fix, so it is
 // said at once rather than after the backoff has run its course.

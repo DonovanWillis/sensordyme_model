@@ -15,6 +15,25 @@ protocol OnboardingAccount: AnyObject {
     func activate(mode: String, deviceID: Int) async throws
     /// A refusal in the person's terms (Onboarding.claimMessage for a claim).
     func explain(_ error: Error, claiming: Bool) -> String
+
+    // docs/PAIRING_BACKEND_BINDING.md §6.2: binding and the attested claim.
+
+    /// The backend id this phone's session is bound to; nil when signed out
+    /// or not known (then nothing can be compared, and nothing is claimed).
+    var accountBackendID: String? { get }
+    /// GET `url`/v1/health from the phone: the id it reports, or unreachable.
+    func backendHealth(at url: String) async -> SDBind.Health
+    /// Make a verified device backend the one this phone signs in to (signed
+    /// out); a no-op when the session is already bound to the same id.
+    func adoptDeviceBackend(url: String, backendID: String)
+    /// POST /v1/claims/challenge: a single-use, account-bound challenge.
+    func claimChallenge() async throws -> String
+    /// POST /v1/claims/attested. The account's id for the device, and whether
+    /// it was on this account already.
+    func claimAttested(_ attestation: SDBind.Attestation) async throws -> (deviceID: Int, alreadyOwned: Bool)
+    /// An attested-claim refusal in the person's terms; nil when the server
+    /// could not be asked at all (worth trying again).
+    func explainAttested(_ error: Error) -> (reason: String, ownedElsewhere: Bool)?
 }
 
 /// Finding the device on the local network after it joined (mDNS), for the
@@ -72,6 +91,9 @@ final class SetupFlow: ObservableObject {
     private var searchClock: Task<Void, Never>?
     /// The account's devices before the claim, to notice a code for another unit.
     private var devicesBeforeClaim: [Onboarding.AccountDevice] = []
+    /// The device's attestation for this account, held from `attesting` until
+    /// the device is on its network (sd-claim-v1). Never shown or logged.
+    private var heldAttestation: SDBind.Attestation?
 
     init(ble: BLEProvisioner, localLink: OnboardingLocalLink?, account: OnboardingAccount? = nil) {
         self.ble = ble
@@ -130,6 +152,15 @@ final class SetupFlow: ObservableObject {
         ble.send(ssid: ssid, password: password)
     }
 
+    /// "Enter a claim code instead": the typed code, when the device couldn't vouch.
+    func chooseClaimCode() {
+        if case .failed = state {
+            recover(.enterClaimCode)
+        } else {
+            apply(.claimCodeChosen)
+        }
+    }
+
     func submitClaim(code: String) -> Bool {
         guard let normalized = Onboarding.normalizeClaimCode(code), let account else { return false }
         guard apply(.claimSubmitted) else { return false }
@@ -172,7 +203,8 @@ final class SetupFlow: ObservableObject {
             work?.cancel(); work = nil
             ble.startScan()
             startSearchClock()
-        case .enterCodeAgain, .chooseNetwork, .skipMode, .retryClaim, .keepWaiting, .checkOnline, .chooseMode:
+        case .enterCodeAgain, .chooseNetwork, .skipMode, .retryClaim, .keepWaiting, .checkOnline, .chooseMode,
+             .enterClaimCode, .closeSetup:
             break  // the new state's reaction does the rest
         }
     }
@@ -245,6 +277,12 @@ final class SetupFlow: ObservableObject {
         switch (from, state) {
         case (.waitingForDevice, .waitingForDevice):
             break  // a tick of the wait already running
+        case (_, .bindingBackend):
+            beginBinding()
+        case (_, .attesting):
+            beginAttesting()
+        case (_, .claimingAutomatically):
+            beginAttestedClaim()
         case (_, .associating):
             beginAssociation()
         case (_, .waitingForDevice):
@@ -253,6 +291,148 @@ final class SetupFlow: ObservableObject {
             loadModes(deviceID: deviceID)
         default:
             break
+        }
+    }
+
+    /// Proven: which server does the device report to, and is it this
+    /// account's? Done before the Wi-Fi password, while the proof is fresh
+    /// (the device keeps a proof 120 s without credentials).
+    private func beginBinding() {
+        context.attestationHeld = false
+        context.claimProblem = nil
+        heldAttestation = nil
+        work?.cancel()
+        work = Task { [weak self] in
+            guard let self else { return }
+            await Task.yield()
+            let reply = await self.ble.queryBackend()
+            guard !Task.isCancelled, case .bindingBackend = self.state else { return }
+            guard case .success(.backend(let info)) = reply else {
+                let reason = Self.bindProblem(reply)
+                self.context.claimProblem = reason
+                self.apply(.backendNotBound(reason: reason))
+                return
+            }
+            guard let account = self.account else {
+                self.apply(.backendNotBound(reason: nil))
+                return
+            }
+            var health = SDBind.Health.unreachable
+            if let url = info.url { health = await account.backendHealth(at: url) }
+            guard !Task.isCancelled, case .bindingBackend = self.state else { return }
+            let accountID = account.isSignedIn ? account.accountBackendID : nil
+            switch SDBind.decide(info, health: health, accountBackendID: accountID) {
+            case .bind(let url, let backendID):
+                if account.isSignedIn, accountID == nil {
+                    // Signed in, but to a server this phone cannot identify:
+                    // nothing to compare against, so nothing is claimed.
+                    let reason = "This phone couldn't confirm which server it's signed in to."
+                    self.context.claimProblem = reason
+                    self.apply(.backendNotBound(reason: reason))
+                    return
+                }
+                account.adoptDeviceBackend(url: url, backendID: backendID)
+                self.apply(.backendVerified)
+            case .localOnly:
+                let reason = "This SensorDyme isn't set up to report to a server, so it can't be added to an account."
+                self.context.claimProblem = reason
+                self.apply(.backendNotBound(reason: reason))
+            case .otherBackend:
+                self.apply(.backendMismatch(
+                    "This SensorDyme reports to a different SensorDyme server than the one you're signed in to, "
+                    + "so it can't be added to this account. Nothing was changed on the device."))
+            case .unverified(let reason):
+                self.context.claimProblem = reason
+                self.apply(.backendNotBound(reason: reason))
+            }
+        }
+    }
+
+    /// Signed in to the device's server: have the device vouch for this account.
+    private func beginAttesting() {
+        guard let account else {
+            apply(.attestationUnavailable(Onboarding.legacyClaimReason))
+            return
+        }
+        work?.cancel()
+        work = Task { [weak self] in
+            guard let self else { return }
+            await Task.yield()
+            let challenge: String
+            do {
+                challenge = try await account.claimChallenge()
+            } catch {
+                guard !Task.isCancelled, case .attesting = self.state else { return }
+                let reason = account.explainAttested(error)?.reason ?? account.explain(error, claiming: false)
+                self.context.claimProblem = reason
+                self.apply(.attestationUnavailable(reason))
+                return
+            }
+            guard !Task.isCancelled, case .attesting = self.state else { return }
+            let reply = await self.ble.attest(challenge: challenge)
+            guard !Task.isCancelled, case .attesting = self.state else { return }
+            if case .success(.attestation(let attestation)) = reply {
+                self.heldAttestation = attestation
+                self.context.attestationHeld = true
+                self.apply(.attestationHeld)
+            } else {
+                let reason = Self.bindProblem(reply) ?? Onboarding.legacyClaimReason
+                self.context.claimProblem = reason
+                self.apply(.attestationUnavailable(reason))
+            }
+        }
+    }
+
+    /// Joined and not on the account: add it with the held attestation.
+    private func beginAttestedClaim() {
+        guard let account, let attestation = heldAttestation else {
+            apply(.attestRefused(Onboarding.legacyClaimReason, ownedElsewhere: false))
+            return
+        }
+        work?.cancel()
+        work = Task { [weak self] in
+            guard let self else { return }
+            await Task.yield()
+            do {
+                self.devicesBeforeClaim = (try? await account.accountDevices()) ?? []
+                let result = try await account.claimAttested(attestation)
+                guard !Task.isCancelled else { return }
+                self.context.accountDeviceID = result.deviceID
+                if result.alreadyOwned {
+                    self.context.alreadyOwned = true
+                    self.apply(.alreadyOnAccount(deviceID: result.deviceID))
+                } else {
+                    self.apply(.claimed)
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                if let refusal = account.explainAttested(error) {
+                    // A spent or refused attestation is not tried again.
+                    self.heldAttestation = nil
+                    self.context.attestationHeld = false
+                    self.apply(.attestRefused(refusal.reason, ownedElsewhere: refusal.ownedElsewhere))
+                } else {
+                    self.apply(.claimRefused(account.explain(error, claiming: false)))
+                }
+            }
+        }
+    }
+
+    /// Why the device gave no usable binding answer, in the person's terms;
+    /// nil for "an older device" (the claim-code offer says that itself).
+    static func bindProblem(_ reply: Result<SDBind.Reply, SDBind.Failure>) -> String? {
+        switch reply {
+        case .success: return "Your SensorDyme answered in a way this app didn't expect."
+        case .failure(.unsupported): return nil
+        case .failure(.timedOut): return "Your SensorDyme didn't answer in time."
+        case .failure(.refused("no_cloud_key")):
+            return "This SensorDyme has no server key yet, so it can't vouch for itself."
+        case .failure(.refused("attest_limit")):
+            return "Your SensorDyme has confirmed too many times in this session. Start setup again."
+        case .failure(.refused):
+            return "Your SensorDyme refused to confirm this account."
+        case .failure(.notAuthentic), .failure(.malformed):
+            return "Your SensorDyme's answer didn't check out, so it wasn't used."
         }
     }
 

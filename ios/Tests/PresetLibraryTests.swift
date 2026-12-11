@@ -272,5 +272,32 @@ check(noVariant.base == "baby_monitoring" && noVariant.variant == nil, "settings
 check(PresetName.parse("security_monitoring").base == "security_monitoring", "plain name")
 check(PresetName.parse(nil).base.isEmpty, "nil")
 
+print("\nQA D3: a device's setting_limits narrow the catalog range:")
+let limited = decode(DevicePresets.self, #"""
+{"presets": [{"id": "driver_safety", "setting_limits": {"phone_use_seconds": {"max": 2.0}, "drowsy_seconds": {"min": 1.0, "max": 3.0}, "junk": 5}}]}
+"""#)?.state(for: "driver_safety")
+check(limited?.settingLimits["phone_use_seconds"] == SettingLimit(max: 2.0), "max-only limit decoded")
+check(limited?.settingLimits["drowsy_seconds"] == SettingLimit(min: 1.0, max: 3.0), "both bounds decoded")
+check(limited?.settingLimits["junk"] == nil, "a malformed entry is ignored")
+check(decode(DevicePresets.self, #"{"presets": [{"id": "a"}]}"#)?.presets.first?.settingLimits.isEmpty == true,
+      "an older backend: no limits")
+let phoneUse = PresetSetting(key: "phone_use_seconds", title: "Phone use", kind: .number, defaultValue: .number(3.0),
+                             min: 0.5, max: 4.0, step: 0.5, unit: "s")
+let other = PresetSetting(key: "sensitivity", title: "Sensitivity", kind: .number, defaultValue: .number(0.5),
+                          min: 0, max: 1, step: 0.1)
+let narrowed = PresetSettingsForm.narrowed([phoneUse, other], limits: limited?.settingLimits ?? [:])
+check(narrowed[0].max == 2.0 && narrowed[0].min == 0.5, "the slider tops out at the device's 2.0 s, not the catalog's 4.0")
+check(narrowed[0].defaultValue == .number(2.0), "a default above the limit is clamped into it")
+check(narrowed[1] == other, "a setting without a limit is unchanged")
+check(PresetSettingsForm.narrowed([phoneUse], limits: [:]) == [phoneUse], "no limits: unchanged")
+check(PresetSettingsForm.narrowed([phoneUse], limits: ["phone_use_seconds": SettingLimit(max: 9)])[0].max == 4.0,
+      "a limit never widens the catalog range")
+check(PresetSettingsForm.narrowed([phoneUse], limits: ["phone_use_seconds": SettingLimit(min: 1.5)])[0].min == 1.5,
+      "a min-only limit raises the floor")
+let start = PresetSettingsForm.initialValues(narrowed, current: ["phone_use_seconds": .number(3.5)])
+check(start["phone_use_seconds"] == .number(2.0), "a current value above the limit starts clamped")
+check(PresetSettingsForm.problems(narrowed, values: ["phone_use_seconds": .number(3.0)])["phone_use_seconds"] != nil,
+      "a value beyond the device's limit is flagged before sending")
+
 print(failures == 0 ? "\nall passed" : "\n\(failures) FAILED")
 exit(failures == 0 ? 0 : 1)

@@ -47,7 +47,8 @@ struct RootView: View {
             .task {
                 if DebugLaunch.signOut, state.isSignedIn { state.signOut() }
                 if let session = DebugLaunch.session, !state.isSignedIn {
-                    state.signIn(AuthResponse(token: session.token, email: session.email))
+                    // Bound to the backend found now, like a typed sign-in (§6.1).
+                    await state.signInFromLaunchSession(token: session.token, email: session.email)
                 }
                 if DebugLaunch.demo && !state.isSignedIn { state.enterDemo() }
                 if let feed = DebugLaunch.deviceFeed {

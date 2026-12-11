@@ -1146,13 +1146,15 @@ extension APIClient {
         guard BackendResolution.cleartextPermitted(baseURL.absoluteString) else {
             throw APIError(message: BackendResolution.cleartextRefusal(host: baseURL.host ?? "that server"))
         }
+        // The session-binding gate (SessionBinding, §6.1), as in `request`.
+        try await checkTokenDestination(baseURL)
         var req = URLRequest(url: baseURL.appendingPathComponent(path))
         req.httpMethod = "GET"
         req.timeoutInterval = 30
         if let token { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
         let (data, status) = try await Self.perform(req, host: baseURL.host ?? "the server")
         if let error = Self.httpError(status: status, data: data, sentToken: token != nil, signedIn: signedIn) {
-            throw error
+            throw await classifyAuthFailure(error, base: baseURL)
         }
         return try Self.decodeReply(T.self, from: data)
     }
@@ -1168,6 +1170,8 @@ extension APIClient {
         guard BackendResolution.cleartextPermitted(baseURL.absoluteString) else {
             throw APIError(message: BackendResolution.cleartextRefusal(host: baseURL.host ?? "that server"))
         }
+        // The session-binding gate (SessionBinding, §6.1), as in `request`.
+        try await checkTokenDestination(baseURL)
         var req = URLRequest(url: baseURL.appendingPathComponent(path))
         req.httpMethod = "POST"
         req.timeoutInterval = 60
@@ -1176,7 +1180,7 @@ extension APIClient {
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, status) = try await Self.perform(req, host: baseURL.host ?? "the server")
         if let error = Self.httpError(status: status, data: data, sentToken: token != nil, signedIn: signedIn) {
-            throw error
+            throw await classifyAuthFailure(error, base: baseURL)
         }
         return try Self.decodeReply(T.self, from: data)
     }

@@ -73,6 +73,10 @@ final class BLEPoPFlow {
         /// `enrolled` (or refusal) is next. Either way the step returns to
         /// `proven`, so Wi-Fi credentials may still follow.
         case awaitingEnrolled
+        /// sd-bind-v1: a `bind` request (number `n`) is out; its `bound` is
+        /// next. Either way the step returns to `proven`: a device that cannot
+        /// answer still takes its Wi-Fi.
+        case awaitingBound(n: Int)
         case failed(String)
     }
 
@@ -89,6 +93,9 @@ final class BLEPoPFlow {
         /// M12: the device would not enrol this phone (no local access, already
         /// 16 phones, ...). The proof still stands: Wi-Fi setup can go on.
         case enrollRefused(String)
+        /// sd-bind-v1: the device's answer to a `bind` request (backend? or
+        /// attest), or why there is none. Never ends the proven session.
+        case bound(Result<SDBind.Reply, SDBind.Failure>)
         case failed(String)
     }
 
@@ -121,6 +128,10 @@ final class BLEPoPFlow {
     private(set) var rejection: Rejection?
     let session: BLEProofOfPossession.Session
     private var pending: (ssid: String, psk: String?)?
+    /// The last `n` used on this session's bind requests (strictly increasing).
+    private(set) var bindCounter = 0
+    /// The challenge sent with the outstanding `attest`, which its answer must echo.
+    private var pendingChallenge: String?
 
     /// Prove first; credentials later with `sendCredentials`.
     init(session: BLEProofOfPossession.Session) {
@@ -176,6 +187,43 @@ final class BLEPoPFlow {
         }
     }
 
+    /// sd-bind-v1 (docs/PAIRING_BACKEND_BINDING.md §4.3): ask the proven device
+    /// which backend it reports to.
+    func sendBackendQuery(iv: Data = BLEProofOfPossession.randomBytes(12)) -> Action {
+        sendBind(SDBind.backendQuery(n: bindCounter + 1), challenge: nil, iv: iv)
+    }
+
+    /// sd-claim-v1: ask the proven device to vouch for a backend challenge.
+    func sendAttest(challenge: String, iv: Data = BLEProofOfPossession.randomBytes(12)) -> Action {
+        guard let payload = SDBind.attestRequest(n: bindCounter + 1, challenge: challenge) else {
+            return .bound(.failure(.malformed))
+        }
+        return sendBind(payload, challenge: challenge, iv: iv)
+    }
+
+    private func sendBind(_ payload: [String: Any], challenge: String?, iv: Data) -> Action {
+        guard step == .proven, let keys = session.keys, session.deviceVerified else {
+            return .bound(.failure(.unsupported))
+        }
+        do {
+            let message = try SDBind.seal(payload, enc: keys.enc, transcript: keys.transcript, iv: iv)
+            bindCounter += 1
+            pendingChallenge = challenge
+            step = .awaitingBound(n: bindCounter)
+            return .write(message)
+        } catch {
+            return .bound(.failure(.malformed))
+        }
+    }
+
+    /// No answer to the outstanding `bind` in time: back to `proven`.
+    func bindTimedOut() -> Action? {
+        guard case .awaitingBound = step else { return nil }
+        step = .proven
+        pendingChallenge = nil
+        return .bound(.failure(.timedOut))
+    }
+
     /// The device's words for a refused enrolment (services/ble_pop.py
     /// `_enroll`: `refused` with the LocalAuthError `reason`, or `unsupported`).
     static func enrollRefusal(error: String?, reason: String?) -> String {
@@ -194,6 +242,13 @@ final class BLEPoPFlow {
     func handle(reply: Data) -> Action {
         do {
             switch step {
+            case .awaitingBound(let n):
+                step = .proven
+                let challenge = pendingChallenge
+                pendingChallenge = nil
+                guard let keys = session.keys else { return .bound(.failure(.unsupported)) }
+                return .bound(SDBind.open(reply, enc: keys.enc, transcript: keys.transcript, n: n,
+                                          deviceID: session.label.deviceID, challenge: challenge))
             case .awaitingEnrolled:
                 let msg = (try? JSONSerialization.jsonObject(with: reply)) as? [String: Any]
                 step = .proven

@@ -304,10 +304,11 @@ struct AuthView: View {
         Task {
             defer { busy = false }
             do {
-                let auth = isSignup
-                    ? try await state.api.signup(email: email, password: password)
-                    : try await state.api.login(email: email, password: password)
-                state.signIn(auth)
+                // The session is bound to the backend that issued it (§6.1).
+                let bound = isSignup
+                    ? try await state.api.signupBound(email: email, password: password)
+                    : try await state.api.loginBound(email: email, password: password)
+                state.signIn(bound.auth, backendID: bound.backendID)
             } catch {
                 errorMessage = error.localizedDescription
             }

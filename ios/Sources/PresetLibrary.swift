@@ -220,7 +220,7 @@ struct PresetSetting: Equatable, Identifiable, Sendable {
     let key: String
     let title: String
     let kind: Kind
-    let defaultValue: JSONValue?
+    var defaultValue: JSONValue?
     var min: Double? = nil
     var max: Double? = nil
     var step: Double? = nil
@@ -463,6 +463,10 @@ struct DevicePresetState: Equatable, Identifiable, Sendable {
     /// The device's OWN validation claim for this preset's node, as it reported
     /// it (a status word, or an object with one). nil when it reports none.
     var deviceValidation: JSONValue? = nil
+    /// Per-setting bounds this device enforces on top of the catalog's
+    /// (`setting_limits`, e.g. a driver_safety role floor). Empty from an older
+    /// backend or a device without any: the catalog range then stands.
+    var settingLimits: [String: SettingLimit] = [:]
 
     init(id: String, available: Bool = true, code: String? = nil, reason: String? = nil,
          active: Bool = false, validationStatus: ValidationStatus? = nil, settings: [String: JSONValue] = [:],
@@ -535,6 +539,9 @@ extension DevicePresetState: Decodable {
             ready: c.bool("ready"),
             capabilities: c.list("capabilities", PresetCapabilityState.self),
             deviceValidation: validation == .null ? nil : validation)
+        if case .object(let limits)? = c.value("setting_limits") {
+            settingLimits = limits.compactMapValues(SettingLimit.init(json:))
+        }
     }
 }
 
@@ -794,15 +801,71 @@ enum PresetActivationError {
     }
 }
 
+/// One setting's device-specific bounds (`setting_limits` in GET
+/// /v1/devices/{id}/presets): `{"max": x}`, `{"min": y}` or both.
+struct SettingLimit: Equatable, Sendable {
+    var min: Double?
+    var max: Double?
+
+    init(min: Double? = nil, max: Double? = nil) {
+        self.min = min
+        self.max = max
+    }
+
+    init?(json: JSONValue) {
+        guard case .object(let fields) = json else { return nil }
+        if case .number(let value)? = fields["min"] { min = value }
+        if case .number(let value)? = fields["max"] { max = value }
+        if min == nil && max == nil { return nil }
+    }
+}
+
 /// The settings sheet's logic: starting values, checks, and what is sent.
 enum PresetSettingsForm {
+    /// The catalog's settings narrowed to what THIS device accepts (QA D3: a
+    /// driver_safety device refuses above its role's 2.0 s floor while the
+    /// catalog offers up to 4.0 s). Each bound only ever tightens; a default
+    /// outside the narrowed range is clamped into it. A key without a limit,
+    /// or an older backend's empty limits, leaves the setting unchanged.
+    static func narrowed(_ settings: [PresetSetting], limits: [String: SettingLimit]) -> [PresetSetting] {
+        guard !limits.isEmpty else { return settings }
+        return settings.map { setting in
+            guard setting.kind == .number, let limit = limits[setting.key] else { return setting }
+            var out = setting
+            if let lower = limit.min { out.min = out.min.map { Swift.max($0, lower) } ?? lower }
+            if let upper = limit.max { out.max = out.max.map { Swift.min($0, upper) } ?? upper }
+            // Contradictory bounds (a limit outside the catalog range): the
+            // device's own limit is the one it enforces.
+            if let lower = out.min, let upper = out.max, lower > upper {
+                out.min = limit.min ?? upper
+                out.max = limit.max ?? lower
+            }
+            if case .number(let value)? = out.defaultValue { out.defaultValue = .number(clamp(value, out)) }
+            return out
+        }
+    }
+
+    /// A number held inside a setting's range (no step snapping).
+    static func clamp(_ value: Double, _ setting: PresetSetting) -> Double {
+        var out = value
+        if let lower = setting.min { out = Swift.max(lower, out) }
+        if let upper = setting.max { out = Swift.min(upper, out) }
+        return out
+    }
+
     /// What the device runs now, else the schema default, for every setting
     /// this build can edit.
     static func initialValues(_ settings: [PresetSetting], current: [String: JSONValue]) -> [String: JSONValue] {
         var values: [String: JSONValue] = [:]
         for setting in settings {
             if let now = current[setting.key] {
-                values[setting.key] = now
+                // Held inside the (device-narrowed) range: a slider never
+                // starts on a value the device would refuse.
+                if setting.kind == .number, case .number(let number) = now {
+                    values[setting.key] = .number(clamp(number, setting))
+                } else {
+                    values[setting.key] = now
+                }
             } else if let fallback = setting.defaultValue {
                 values[setting.key] = fallback
             } else {

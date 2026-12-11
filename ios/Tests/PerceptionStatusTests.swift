@@ -117,6 +117,15 @@ check(eval(DeviceStatus(monitoringState: "ready"), reported: "driver_safety:teen
       "a variant of the same preset confirms")
 check(eval(DeviceStatus(monitoringState: "ready"), reported: "elderly_monitoring").phase == .waiting,
       "another preset is still waiting")
+// QA D4: after a change of settings the device reports the settings in the
+// name; splitting on ":" alone never matched, so a confirmed switch showed
+// "hasn't confirmed yet" until timeout.
+check(eval(DeviceStatus(monitoringState: "ready"), reported: "driver_safety@phone_use_seconds=0.8").phase == .confirmed,
+      "settings in the reported name still confirm (D4)")
+check(eval(DeviceStatus(monitoringState: "ready"), reported: "driver_safety:strict@drowsy_seconds=1.2").phase == .confirmed,
+      "variant and settings both stripped (D4)")
+check(eval(DeviceStatus(monitoringState: "ready"), reported: "elderly_monitoring@k=1").phase == .waiting,
+      "another preset with settings is still waiting")
 check(eval(DeviceStatus(monitoringState: "ready"), custom: true).phase == .waiting, "custom replacing is not confirmation")
 let failed = eval(DeviceStatus(monitoringState: "failed", reasons: ["face model missing"]))
 check(failed.phase == .notMonitoring && failed.tone == .critical, "failed is never confirmed")

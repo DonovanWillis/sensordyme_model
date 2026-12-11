@@ -175,10 +175,10 @@ struct LocalPresets: Decodable, Equatable {
 
     /// "driver_safety:strict@k=v" -> ("driver_safety", "strict").
     static func parts(_ name: String?) -> (base: String, variant: String?) {
-        guard let name, !name.isEmpty else { return ("", nil) }
-        let mode = name.split(separator: "@", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? name
-        let parts = mode.split(separator: ":", maxSplits: 1).map(String.init)
-        return (parts.first ?? "", parts.count > 1 ? parts[1] : nil)
+        // The one shared reading (PresetName, PresetLibrary.swift), so this,
+        // the preset library and ActivationStatus cannot drift apart.
+        let parsed = PresetName.parse(name)
+        return (parsed.base, parsed.variant)
     }
 }
 

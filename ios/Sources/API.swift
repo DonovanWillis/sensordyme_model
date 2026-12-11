@@ -45,8 +45,26 @@ struct APIClient {
     /// that made automatic discovery look broken when it was merely still
     /// working. See BackendResolution.failureMessage.
     var noBackendMessage: String = "Looking for SensorDyme on this Wi-Fi…"
+    /// The backend id the session token belongs to (SessionBinding, §6.1).
+    /// nil: signed out, or a legacy session not bound yet.
+    var boundBackendID: String? = nil
+    /// The `/v1/health` id a base URL reports. `fresh` forces a new health check
+    /// instead of the one AppState confirmed. Supplied by AppState.
+    var identify: (@Sendable (URL, Bool) async -> String?)? = nil
+
+    /// What a request answers with when the token would have gone to a backend
+    /// that is not the bound one: the user's server is not reachable here. Never
+    /// an auth failure -- nothing was refused, nothing expired.
+    static let notOurServer = APIError(message: SessionBinding.serverUnreachableDetail, isUnreachable: true,
+                                       title: SessionBinding.serverUnreachable)
 
     private func request(_ method: String, _ path: String, query: [String: String]? = nil, body: [String: Any]? = nil) async throws -> Data {
+        try await requestReturningBase(method, path, query: query, body: body).data
+    }
+
+    /// `request`, also reporting which base URL answered (sign-in binds to it).
+    private func requestReturningBase(_ method: String, _ path: String, query: [String: String]? = nil,
+                                      body: [String: Any]? = nil) async throws -> (data: Data, base: URL) {
         // A fresh install has no address saved, so ask the network for one rather
         // than refusing. This is what lets a new phone sign in with nothing but an
         // email and a password.
@@ -58,14 +76,42 @@ struct APIClient {
             throw APIError(message: noBackendMessage, isUnreachable: true)
         }
         do {
-            return try await send(method, path, query: query, body: body, base: base)
+            return (try await boundSend(method, path, query: query, body: body, base: base), base)
         } catch let error as APIError where error.isUnreachable {
             // The address stopped working — usually because the machine picked up
             // a new DHCP lease. Look it up again and retry once, so a moved server
             // heals itself instead of sending the user to Settings to fix an
             // address they never set in the first place.
             guard let relocate, let moved = await relocate(), moved != base else { throw error }
-            return try await send(method, path, query: query, body: body, base: moved)
+            return (try await boundSend(method, path, query: query, body: body, base: moved), moved)
+        }
+    }
+
+    /// The session-binding gate (SessionBinding, docs/PAIRING_BACKEND_BINDING.md
+    /// §6.1): a bound token goes only to a base URL whose `/v1/health` id is
+    /// the bound one. Throws `notOurServer` otherwise, before anything is sent.
+    func checkTokenDestination(_ base: URL) async throws {
+        guard token != nil, let bound = boundBackendID, !bound.isEmpty else { return }
+        let reported = await identify?(base, false)
+        guard SessionBinding.mayCarryToken(bound: bound, reported: reported) else { throw Self.notOurServer }
+    }
+
+    /// A 401 to a bound token: the session ended only if the bound backend said
+    /// so. The address is checked again, because the request may have reached
+    /// whatever answers there now.
+    func classifyAuthFailure(_ error: APIError, base: URL) async -> APIError {
+        guard error.isAuthFailure, token != nil, let bound = boundBackendID, !bound.isEmpty else { return error }
+        let now = await identify?(base, true)
+        return SessionBinding.meaningOf401(bound: bound, reportedNow: now) == .sessionEnded ? error : Self.notOurServer
+    }
+
+    private func boundSend(_ method: String, _ path: String, query: [String: String]?, body: [String: Any]?,
+                           base: URL) async throws -> Data {
+        try await checkTokenDestination(base)
+        do {
+            return try await send(method, path, query: query, body: body, base: base)
+        } catch let error as APIError where error.isAuthFailure {
+            throw await classifyAuthFailure(error, base: base)
         }
     }
 
@@ -151,14 +197,14 @@ struct APIClient {
     static func explain(_ error: URLError, host: String) -> String {
         #if !targetEnvironment(simulator)
         if host == "localhost" || host == "127.0.0.1" {
-            return "This app is pointed at \(host) — on a phone that means the phone itself, not your server. Open Settings → Manual server address and enter your server's real address (e.g. http://192.168.1.x:8787 while developing)."
+            return "This app is pointed at \(host) — on a phone that means the phone itself, not your server. Settings → Server → Find my server looks for it on this Wi-Fi."
         }
         #endif
         switch error.code {
         case .cannotConnectToHost:
             return "Nothing is answering at \(host). Is the backend running on your Mac? ORYN EDGE will keep looking; you can also check Settings → Server."
         case .cannotFindHost, .dnsLookupFailed:
-            return "Can't find \(host) — check Settings → Server, or set the address yourself in Settings → Manual server address."
+            return "Can't find \(host). ORYN EDGE keeps looking; Settings → Server shows what it found."
         case .notConnectedToInternet, .networkConnectionLost:
             return "No network connection. Check the phone's Wi-Fi."
         case .timedOut:
@@ -200,19 +246,67 @@ struct APIClient {
     }
 
     // MARK: auth
+
+    /// A session and the backend it belongs to: the `/v1/health` id of the base
+    /// URL that issued it (§6.1). nil when that backend reports no id.
+    struct BoundAuth {
+        let auth: AuthResponse
+        let backendID: String?
+    }
+
+    private func authenticate(_ path: String, body: [String: Any]? = nil) async throws -> BoundAuth {
+        let (data, base) = try await requestReturningBase("POST", path, body: body)
+        let auth = try decode(AuthResponse.self, from: data)
+        let id = await identify?(base, true)
+        return BoundAuth(auth: auth, backendID: SessionBinding.idToBind(healthID: id))
+    }
+
+    func signupBound(email: String, password: String) async throws -> BoundAuth {
+        try await authenticate("v1/signup", body: ["email": email, "password": password])
+    }
+
+    func loginBound(email: String, password: String) async throws -> BoundAuth {
+        try await authenticate("v1/login", body: ["email": email, "password": password])
+    }
+
+    /// BackendAPI conformance. Sign-in goes through the `Bound` forms, which
+    /// also say which backend issued the session; these drop that.
     func signup(email: String, password: String) async throws -> AuthResponse {
-        try decode(AuthResponse.self, from: try await request("POST", "v1/signup", body: ["email": email, "password": password]))
+        try await signupBound(email: email, password: password).auth
     }
 
     func login(email: String, password: String) async throws -> AuthResponse {
-        try decode(AuthResponse.self, from: try await request("POST", "v1/login", body: ["email": email, "password": password]))
+        try await loginBound(email: email, password: password).auth
     }
 
     /// Trade the current session for one with a fresh 30-day expiry
     /// (`POST /v1/session/refresh`). The old token keeps its own expiry; the
     /// backend refuses this exactly where it refuses any authenticated route.
-    func refreshSession() async throws -> AuthResponse {
-        try decode(AuthResponse.self, from: try await request("POST", "v1/session/refresh"))
+    func refreshSession() async throws -> BoundAuth {
+        try await authenticate("v1/session/refresh")
+    }
+
+    // MARK: attested claim (docs/PAIRING_BACKEND_BINDING.md §5)
+
+    func claimChallenge() async throws -> String {
+        let data = try await request("POST", "v1/claims/challenge")
+        guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let challenge = object["challenge"] as? String, SDBind.isHex(challenge, length: 64) else {
+            throw APIError(message: "The server's answer to the claim request wasn't readable.", status: 200)
+        }
+        return challenge
+    }
+
+    func claimAttested(_ attestation: SDBind.Attestation) async throws -> (deviceID: Int, alreadyOwned: Bool) {
+        let data = try await request("POST", "v1/claims/attested", body: [
+            "device_id": attestation.deviceID, "kid": attestation.kid,
+            "challenge": attestation.challenge, "tag": attestation.tag,
+        ])
+        guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let id = object["device_id"] as? Int else {
+            throw APIError(message: "The server's answer to the claim wasn't readable.", status: 200)
+        }
+        return (id, object["already_owned"] as? Bool ?? false)
     }
 
     // MARK: devices
@@ -573,6 +667,61 @@ final class AppState: ObservableObject {
             }
         }
     }
+    /// The backend id the session belongs to (SessionBinding, §6.1), beside the
+    /// token in the Keychain. "" when unbound.
+    private var storedBinding: String {
+        get {
+            if let bindingMemory { return bindingMemory }
+            let read = Keychain.get(SessionBinding.keychainKey) ?? ""
+            bindingMemory = read
+            return read
+        }
+        set {
+            bindingMemory = newValue
+            if newValue.isEmpty {
+                Keychain.delete(SessionBinding.keychainKey)
+            } else if !Keychain.set(SessionBinding.keychainKey, newValue) {
+                Self.log.error("the session's backend id could not be stored in the Keychain; kept for this run only")
+            }
+        }
+    }
+    private var bindingMemory: String?
+
+    /// The backend id the signed-in session's token belongs to, or nil (signed
+    /// out, the demo, or a legacy session that nothing identifies yet).
+    var sessionBackendID: String? {
+        guard isSignedIn, !isDemo else { return nil }
+        return SessionBinding.boundID(stored: storedBinding, remembered: knownBackendID)
+    }
+
+    /// Record which backend the session belongs to, and make discovery re-find
+    /// only that one (§6.4). An id-less backend records nothing.
+    private func bindSession(to id: String?) {
+        guard let id = SessionBinding.idToBind(healthID: id) else { return }
+        if storedBinding != id {
+            Self.log.info("session bound to backend id \(id, privacy: .public)")
+            storedBinding = id
+        }
+        knownBackendID = SessionBinding.rememberedID(bound: id, current: knownBackendID)
+    }
+
+    /// The id the confirmed address reported when it was confirmed.
+    private var confirmedBackendID: String?
+
+    /// The `/v1/health` id `url` reports: the confirmed one when it is the
+    /// confirmed address and nothing asked for a fresh check, else a probe.
+    func identify(_ url: URL, fresh: Bool) async -> String? {
+        if !fresh, let id = confirmedBackendID, URL(string: confirmedBaseURL) == url { return id }
+        let probe = await BackendLocator.probe(url.absoluteString)
+        guard let id = probe?.id, Self.debugAllows(id) else { return nil }
+        return id
+    }
+
+    /// DEBUG `-orynBackendAllow`: a backend outside the list is never used.
+    static func debugAllows(_ id: String?) -> Bool {
+        BackendResolution.allowedByList(id, allow: DebugLaunch.backendAllow)
+    }
+
     /// The token in memory, read from the Keychain once. Every request used to
     /// re-read the Keychain (`api` is rebuilt per access); one failed read sent
     /// a request with no token, and the signed-in app then showed "missing
@@ -725,12 +874,30 @@ final class AppState: ObservableObject {
     /// second-guessed. Anything else came from discovery — including the
     /// `sensordyme-backend.local` name every backend shares — and must lead back
     /// to the backend that was pinned. See `BackendResolution.healthIdentityMatches`.
+    ///
+    /// Signed in and bound, every address -- typed and built-in included -- must
+    /// report the bound id (SessionBinding.expectedID): a typed URL now answered
+    /// by a different backend is how the session token reached a stranger.
     private func expectedBackendID(for url: String) -> String? {
         let url = url.trimmingCharacters(in: .whitespacesAndNewlines)
         let explicit = [configuredBaseURL, Self.productionBaseURL]
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-        if explicit.contains(url) { return nil }
-        return knownBackendID.isEmpty ? nil : knownBackendID
+        return SessionBinding.expectedID(signedIn: isSignedIn && !isDemo, bound: sessionBackendID,
+                                         isExplicitAddress: explicit.contains(url), remembered: knownBackendID)
+    }
+
+    /// Whether a health answer from `url` counts as our backend: the expected
+    /// id (strictly, once the session is bound), and the DEBUG allow-list.
+    private func acceptsHealth(_ reported: String?, at url: String) -> Bool {
+        guard Self.debugAllows(reported) else { return false }
+        return SessionBinding.healthAccepted(reported: reported, expected: expectedBackendID(for: url),
+                                             strict: sessionBackendID != nil)
+    }
+
+    /// Does `url` answer as our backend right now? Returns its id when it does.
+    private func answersAsOurs(_ url: String) async -> (answered: Bool, id: String?) {
+        guard let probe = await BackendLocator.probe(url) else { return (false, nil) }
+        return (acceptsHealth(probe.id, at: url), probe.id)
     }
 
     var api: APIClient {
@@ -746,7 +913,9 @@ final class AppState: ObservableObject {
                 attempts: failedAttempts,
                 triedHost: base.isEmpty ? nil : URL(string: base)?.host,
                 permissionProblem: BackendLocator.shared.problem
-            )
+            ),
+            boundBackendID: sessionBackendID,
+            identify: { [weak self] url, fresh in await self?.identify(url, fresh: fresh) ?? nil }
         )
     }
 
@@ -802,8 +971,7 @@ final class AppState: ObservableObject {
                 // Superseded while waiting (a reconnect, a pinned address): the
                 // answer describes a question nobody is asking any more.
                 if !self.stillCurrent(generation) { return nil }
-                if let probe,
-                   BackendResolution.healthIdentityMatches(reported: probe.id, expected: expected) {
+                if let probe, self.acceptsHealth(probe.id, at: candidate) {
                     // A discovered backend reached by its cached name before any
                     // id was learned (an install that predates the pin): learn it
                     // now, so the next network's other backends cannot pass.
@@ -813,7 +981,7 @@ final class AppState: ObservableObject {
                         Self.log.info("remembering backend id \(id, privacy: .public) from its health check")
                         self.knownBackendID = id
                     }
-                    self.confirm(candidate, source: .cached)
+                    self.confirm(candidate, source: .cached, id: probe.id)
                     return candidate
                 }
                 Self.log.info("no backend at the known address \(candidate, privacy: .public)")
@@ -823,7 +991,9 @@ final class AppState: ObservableObject {
 
             var found: BackendResolution.FoundBackend?
             if self.mayDiscover {
-                found = await BackendLocator.shared.search(remembering: self.knownBackendID)
+                found = await BackendLocator.shared.search(
+                    remembering: SessionBinding.rememberedID(bound: self.sessionBackendID, current: self.knownBackendID),
+                    allowing: DebugLaunch.backendAllow)
             }
             // Checked BEFORE adopting the result: a search that finishes after a
             // typed address was pinned would otherwise confirm a LAN backend over
@@ -853,11 +1023,12 @@ final class AppState: ObservableObject {
                     Self.log.info(
                         "cached \(found.url, privacy: .public) as an address — dropped on first failure")
                 }
-                if let id = found.id, !id.isEmpty, id != self.knownBackendID {
+                // A bound session's remembered id is the bound one, and stays so.
+                if self.sessionBackendID == nil, let id = found.id, !id.isEmpty, id != self.knownBackendID {
                     Self.log.info("remembering backend id \(id, privacy: .public)")
                     self.knownBackendID = id
                 }
-                self.confirm(found.url, source: .bonjour)
+                self.confirm(found.url, source: .bonjour, id: found.id)
                 return found.url
             }
 
@@ -882,10 +1053,11 @@ final class AppState: ObservableObject {
     }
 
     /// Record a verified address and stop the retry clock.
-    private func confirm(_ url: String, source: BackendResolution.ResolutionSource = .cached) {
+    private func confirm(_ url: String, source: BackendResolution.ResolutionSource = .cached, id: String? = nil) {
         Self.log.info(
             "connected to \(url, privacy: .public) via \(source.rawValue, privacy: .public)")
         confirmedBaseURL = url
+        confirmedBackendID = SessionBinding.idToBind(healthID: id)
         backendStatus = .connected(url)
         failedAttempts = 0
         BackendLocator.shared.clearAmbiguity()
@@ -896,28 +1068,52 @@ final class AppState: ObservableObject {
         renewSessionSoon()
     }
 
-    /// Whether this launch already traded its session token for a fresh one.
-    private var sessionRenewed = false
+    /// When the session was last traded for a fresh one (seconds since 1970; 0: never).
+    @AppStorage("sessionRenewedAt") private var sessionRenewedAt: Double = 0
+    /// A renewal in flight, so the heartbeat and a reconnect do not both start one.
+    private var sessionRenewing = false
 
-    /// One renewal per launch, the first time a backend is confirmed: the
-    /// token's 30-day expiry is fixed at issue, so without this a healthy,
-    /// regularly-used app still landed on the sign-in screen on day 31 (M8.5
-    /// reconnect audit). Trading the session here means one used at least once
-    /// a month never ages out. Fire and forget: an older backend without the
-    /// route, an offline moment or an already-expired token change nothing —
-    /// the normal request paths already turn a 401 into the explained
-    /// sign-out — and the fresh token is adopted only while still signed in,
-    /// so a sign-out that races the reply is not undone.
+    /// Renew the session when a backend is confirmed and at most daily after
+    /// that (SessionBinding.shouldRenew): the token's 30-day expiry is fixed at
+    /// issue, so without this a healthy, regularly-used app still landed on the
+    /// sign-in screen on day 31 (M8.5 reconnect audit) -- and the old
+    /// once-per-launch renewal never ran again in an app left open for weeks.
+    ///
+    /// Through the binding gate like every request, so it only ever reaches the
+    /// bound backend; a legacy unbound session is bound by its first success.
+    /// A 401 here came from the bound backend (the gate saw to that) and is a
+    /// real end of the session; an older backend without the route, or an
+    /// offline moment, changes nothing. The fresh token is adopted only while
+    /// still signed in with the same token, so a sign-out racing the reply is
+    /// not undone.
     private func renewSessionSoon() {
-        guard !sessionRenewed, isSignedIn, !isDemo, !storedToken.isEmpty else { return }
-        sessionRenewed = true
+        guard !sessionRenewing, isSignedIn, !isDemo, !storedToken.isEmpty else { return }
+        let last = sessionRenewedAt > 0 ? Date(timeIntervalSince1970: sessionRenewedAt) : nil
+        guard SessionBinding.shouldRenew(lastRenewed: last, now: Date()) else { return }
+        sessionRenewing = true
         let client = api
+        let tokenAtStart = storedToken
         Task { [weak self] in
-            guard let auth = try? await client.refreshSession(), !auth.token.isEmpty else { return }
-            await MainActor.run {
-                guard let self, self.isSignedIn, !self.storedToken.isEmpty else { return }
-                self.storedToken = auth.token
-                Self.log.info("session renewed for another 30 days")
+            do {
+                let bound = try await client.refreshSession()
+                await MainActor.run {
+                    guard let self else { return }
+                    self.sessionRenewing = false
+                    guard self.isSignedIn, self.storedToken == tokenAtStart, !bound.auth.token.isEmpty else { return }
+                    self.storedToken = bound.auth.token
+                    self.bindSession(to: bound.backendID)
+                    self.sessionRenewedAt = Date().timeIntervalSince1970
+                    Self.log.info("session renewed for another 30 days")
+                }
+            } catch let error as APIError where error.isAuthFailure {
+                await MainActor.run {
+                    guard let self else { return }
+                    self.sessionRenewing = false
+                    guard self.storedToken == tokenAtStart else { return }
+                    self.expireSession(error.message)
+                }
+            } catch {
+                await MainActor.run { self?.sessionRenewing = false }
             }
         }
     }
@@ -949,14 +1145,17 @@ final class AppState: ObservableObject {
                 // Only meaningful while we claim to be connected; any other state
                 // already has the resolver or the retry schedule working on it.
                 guard case .connected(let url) = self.backendStatus else { return }
-                let answered = await BackendLocator.answers(url, expectedID: self.expectedBackendID(for: url))
+                let (answered, _) = await self.answersAsOurs(url)
                 // A heartbeat cancelled mid-probe sees "did not answer" from the
                 // cancellation itself. Acting on it un-confirmed whatever had
                 // replaced this heartbeat and cancelled ITS heartbeat.
                 guard self.stillCurrent(generation),
                       case .connected(let still) = self.backendStatus, still == url
                 else { return }
-                if answered { continue }
+                if answered {
+                    self.renewSessionSoon()
+                    continue
+                }
                 Self.log.info("heartbeat: \(url, privacy: .public) stopped answering")
                 self.confirmedBaseURL = ""
                 self.reportUnreachable(triedKnown: [url])
@@ -993,8 +1192,14 @@ final class AppState: ObservableObject {
         }
         // Several backends and none of them ours is a fact about THIS search,
         // and the one thing retrying cannot settle: say it as it is.
-        let ambiguity = BackendLocator.shared.ambiguity
-        let reason = ambiguity ?? BackendResolution.failureMessage(
+        // Bound: another backend being present is the same fact as ours being
+        // absent (§7), and says so in the same words -- never "session expired",
+        // never "type an address".
+        let bound = sessionBackendID != nil
+        let ambiguity = bound ? nil : BackendLocator.shared.ambiguity
+        let reason = bound && !BackendResolution.isStillRecovering(attempts: failedAttempts)
+            ? SessionBinding.serverUnreachableDetail
+            : ambiguity ?? BackendResolution.failureMessage(
             attempts: failedAttempts,
             triedHost: triedKnown.first.flatMap { URL(string: $0)?.host },
             // A denied Local Network permission is invisible in the results and
@@ -1046,7 +1251,7 @@ final class AppState: ObservableObject {
         }
         let address = confirmedBaseURL
         let generation = connectionGeneration
-        let answered = await BackendLocator.answers(address, expectedID: expectedBackendID(for: address))
+        let (answered, _) = await answersAsOurs(address)
         // A reconnect (network change) or a pinned address may have taken over
         // while this waited; its result is no longer about what is in force.
         guard stillCurrent(generation), confirmedBaseURL == address else { return }
@@ -1164,6 +1369,9 @@ final class AppState: ObservableObject {
         configuredBaseURL = url  // didSet clears the cache; leave it cleared
         failedAttempts = 0
         confirm(url, source: .manual)
+        // Signed in, the address must also be the session's backend: checked
+        // now rather than on the first request, so the status is true at once.
+        if sessionBackendID != nil { Task { await revalidateBackend() } }
     }
 
     /// Drop the typed address AND the remembered backend identity, and search.
@@ -1173,9 +1381,29 @@ final class AppState: ObservableObject {
     /// had been regenerated (cloud/.backend_id deleted, a reinstalled Mac) was
     /// refused for ever. Asking for "automatic" is the explicit moment to let
     /// discovery choose again.
+    ///
+    /// Signed in, the session's id is not forgotten: the token belongs to that
+    /// backend, and letting discovery choose another would only find one the
+    /// token must never be sent to.
     func useAutomaticBackend() {
         configuredBaseURL = ""
-        knownBackendID = ""
+        knownBackendID = sessionBackendID ?? ""
+        reconnect()
+    }
+
+    /// Onboarding verified the server a device reports to (sd-bind-v1, §6.2).
+    /// Signed out, it becomes the backend this phone looks for: its id is
+    /// remembered and its address cached, so sign-in goes there. Signed in to
+    /// the same id it changes nothing; SetupFlow never calls this for another.
+    func adoptDeviceBackend(url: String, backendID: String) {
+        // Signed in: the session is already bound, and onboarding stops before
+        // here for any other id (SDBind.decide). Nothing to change either way.
+        guard !isDemo, sessionBackendID == nil, !isSignedIn else { return }
+        knownBackendID = backendID
+        if let endpoint = BackendResolution.BackendEndpoint(url: url), BackendResolution.mayPersistAsLocation(endpoint),
+           BackendResolution.cleartextPermitted(url) {
+            discoveredBaseURL = url
+        }
         reconnect()
     }
 
@@ -1193,6 +1421,7 @@ final class AppState: ObservableObject {
         supersedeConnectionWork()
         failedAttempts = 0
         confirm(url, source: .bonjour)
+        if sessionBackendID != nil { Task { await revalidateBackend() } }
     }
 
     /// The single access point views use — the real cloud, or the built-in demo device.
@@ -1200,11 +1429,16 @@ final class AppState: ObservableObject {
         isDemo ? MockAPI.shared : api
     }
 
-    func signIn(_ auth: AuthResponse) {
+    /// - Parameter backendID: the `/v1/health` id of the backend that issued the
+    ///   session (APIClient.BoundAuth); the token is bound to it (§6.1).
+    func signIn(_ auth: AuthResponse, backendID: String?) {
         claimLocalState(for: auth.email)
         // M12: another account's direct pairings never carry over to this one.
         LocalAccessCenter.shared.signedIn(owner: auth.email)
+        storedBinding = ""
         storedToken = auth.token
+        bindSession(to: backendID)
+        sessionRenewedAt = Date().timeIntervalSince1970
         accountEmail = auth.email
         isSignedIn = true
         signOutNotice = nil
@@ -1297,6 +1531,8 @@ final class AppState: ObservableObject {
             LocalAccessCenter.shared.signedOutExplicitly()
         }
         storedToken = ""
+        storedBinding = ""
+        sessionRenewedAt = 0
         accountEmail = ""
         storedDemo = false
         isDemo = false
@@ -1307,6 +1543,15 @@ final class AppState: ObservableObject {
         // run. Without this, leaving the demo left the sign-in screen with no
         // path monitor and no search for the rest of the session.
         if wasDemo { startBackendMonitoring() }
+    }
+
+    /// `-orynSession`: sign in with a token from the stack's backend, bound to
+    /// the backend the app finds now (§6.1) -- the same rule as a typed sign-in,
+    /// so the debug path cannot leave an unbound token for discovery to hand
+    /// to whatever else answers.
+    func signInFromLaunchSession(token: String, email: String) async {
+        let url = await resolveBackend()
+        signIn(AuthResponse(token: token, email: email), backendID: url == nil ? nil : confirmedBackendID)
     }
 
     /// The token was rejected. Without this the polling views retry a dead token

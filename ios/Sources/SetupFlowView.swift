@@ -26,7 +26,10 @@ struct SetupFlowView: View {
     @State private var selectedSSID = ""
     @State private var selectedSecured = true
     @State private var showPasswordEntry = false
+    /// The setup code as typed, pasted or scanned. Kept only while the code is
+    /// being asked for: cleared as soon as setup moves on (§6.3, never stored).
     @State private var setupCode = ""
+    @State private var showScanner = false
     @State private var codeProblem: String?
     @State private var claimCode = ""
     @State private var chosenMode: String?
@@ -88,6 +91,18 @@ struct SetupFlowView: View {
             // re-pairing a camera that is already online.
             .onChange(of: flow.state) { _, newState in
                 if case .choosingNetwork = newState, flow.ble.localEnrollment == .idle { pairThisPhone() }
+                // The setup code is needed only while it is being asked for.
+                switch newState {
+                case .enteringSetupCode, .proving: break
+                default: setupCode = ""
+                }
+            }
+            .sheet(isPresented: $showScanner) {
+                SetupCodeScannerSheet { text in
+                    showScanner = false
+                    setupCode = text
+                    proveEntry()
+                }
             }
             .onChange(of: flow.ble.localEnrollment) { _, enrollment in
                 guard case .enrolled(let result) = enrollment else { return }
@@ -173,6 +188,12 @@ struct SetupFlowView: View {
             case .proving:
                 headline("Checking the setup code", "Your SensorDyme proves it knows the code too, before anything is sent.",
                          symbol: "lock.shield", tone: .working)
+            case .bindingBackend:
+                headline("Finding your SensorDyme's server", "Your SensorDyme says which server it reports to, and this phone checks it.",
+                         symbol: "server.rack", tone: .working)
+            case .attesting:
+                headline("Confirming it's yours", "Your SensorDyme vouches that it may join your account.",
+                         symbol: "checkmark.shield", tone: .working)
             case .choosingNetwork:
                 headline("Choose a Wi-Fi network",
                          "These are the networks your SensorDyme can see from where it is — not the ones your phone can see.",
@@ -184,6 +205,11 @@ struct SetupFlowView: View {
                          symbol: "wifi", tone: .working)
             case .associating:
                 headline("Checking your account", nil, symbol: "person.crop.circle", tone: .working)
+            case .claimingAutomatically:
+                headline("Adding it to your account", "With your SensorDyme's own confirmation. Nothing to type.",
+                         symbol: "person.crop.circle.badge.plus", tone: .working)
+            case .claimCodeOffered:
+                headline("Add it to your account", nil, symbol: "person.crop.circle.badge.plus", tone: .attention)
             case .enteringClaimCode, .claiming:
                 headline("Add it to your account",
                          "Enter the claim code printed on the card that came with your SensorDyme.",
@@ -268,6 +294,14 @@ struct SetupFlowView: View {
                 setupCodeCard(problem: problem, lockedUntil: lockedUntil)
             case .proving:
                 busyCard("Checking the setup code. The device proves it back before anything is sent.")
+            case .bindingBackend:
+                busyCard("Asking your SensorDyme which server it reports to…")
+            case .attesting:
+                busyCard("Your SensorDyme is confirming it may join your account…")
+            case .claimingAutomatically:
+                busyCard("Adding your SensorDyme to your account…")
+            case .claimCodeOffered(let reason):
+                claimOfferCard(reason: reason)
             case .choosingNetwork(let problem):
                 VStack(alignment: .leading, spacing: SD.Space.sm) {
                     localPairingCard
@@ -508,6 +542,16 @@ struct SetupFlowView: View {
                     .accessibilityLabel("Setup code")
                     .accessibilityIdentifier("setup.code")
                 Button {
+                    showScanner = true
+                } label: {
+                    Label("Scan the QR code on the label", systemImage: "qrcode.viewfinder")
+                        .font(SD.Typography.callout)
+                }
+                .buttonStyle(SDRowButtonStyle(minHeight: 44))
+                .foregroundStyle(SD.Colors.accent)
+                .disabled(locked)
+                .accessibilityIdentifier("setup.code.scan")
+                Button {
                     if let text = UIPasteboard.general.string { setupCode = text }
                 } label: {
                     Label("Paste the QR code's text", systemImage: "doc.on.clipboard")
@@ -530,13 +574,7 @@ struct SetupFlowView: View {
                         .foregroundStyle(SD.Colors.warning)
                         .accessibilityIdentifier("setup.code.locked")
                 }
-                Button(locked ? "Wait \(remaining) s" : "Continue") {
-                    if let entryProblem = flow.prove(entry: setupCode) {
-                        codeProblem = SetupCodeEntry.message(entryProblem)
-                    } else {
-                        codeProblem = nil
-                    }
-                }
+                Button(locked ? "Wait \(remaining) s" : "Continue") { proveEntry() }
                 .buttonStyle(SDButtonStyle(kind: .primary))
                 .disabled(setupCode.trimmingCharacters(in: .whitespaces).isEmpty || locked)
                 .accessibilityIdentifier("setup.prove")
@@ -545,6 +583,14 @@ struct SetupFlowView: View {
                     .foregroundStyle(SD.Colors.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+        }
+    }
+
+    private func proveEntry() {
+        if let entryProblem = flow.prove(entry: setupCode) {
+            codeProblem = SetupCodeEntry.message(entryProblem)
+        } else {
+            codeProblem = nil
         }
     }
 
@@ -632,6 +678,29 @@ struct SetupFlowView: View {
     }
 
     // MARK: Account
+
+    /// The device can't add itself (docs/PAIRING_BACKEND_BINDING.md §6.2): say
+    /// why, and offer the typed claim code behind one button, never unasked.
+    private func claimOfferCard(reason: String) -> some View {
+        VStack(alignment: .leading, spacing: SD.Space.sm) {
+            SDCard {
+                VStack(alignment: .leading, spacing: SD.Space.sm) {
+                    SetupProgressView(steps: steps)
+                    Text(reason)
+                        .font(SD.Typography.callout)
+                        .foregroundStyle(SD.Colors.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("setup.claim.reason")
+                }
+            }
+            Button(Onboarding.Recovery.enterClaimCode.title) { flow.chooseClaimCode() }
+                .buttonStyle(SDButtonStyle(kind: .primary))
+                .accessibilityIdentifier("setup.claim.useCode")
+            Button(Onboarding.Recovery.closeSetup.title) { flow.stop(); dismiss() }
+                .buttonStyle(SDButtonStyle(kind: .secondary))
+                .accessibilityIdentifier("setup.claim.close")
+        }
+    }
 
     private func claimCard(problem: String?) -> some View {
         SDCard {

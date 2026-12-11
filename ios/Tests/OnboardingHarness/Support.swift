@@ -186,6 +186,54 @@ final class HTTPAccount: OnboardingAccount {
         return failure.detail ?? "HTTP \(failure.status)"
     }
 
+    // docs/PAIRING_BACKEND_BINDING.md §6.2. The harness signs in to `base`, so
+    // the session belongs to the id `base` reports.
+    private(set) var accountBackendID: String?
+
+    func learnBackendID() async {
+        if case .answered(let id) = await backendHealth(at: base.absoluteString) { accountBackendID = id }
+    }
+
+    func backendHealth(at url: String) async -> SDBind.Health {
+        guard let target = URL(string: url)?.appendingPathComponent("v1/health") else { return .unreachable }
+        var request = URLRequest(url: target)
+        request.timeoutInterval = 5
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              object["service"] as? String == "sensordyme-cloud" else { return .unreachable }
+        evidence.record("api", ["method": "GET", "path": "/v1/health", "status": 200])
+        return .answered(id: object["id"] as? String)
+    }
+
+    func adoptDeviceBackend(url: String, backendID: String) {
+        evidence.record("bind", ["backend_id": backendID])
+    }
+
+    func claimChallenge() async throws -> String {
+        let reply = try await call("POST", "v1/claims/challenge") as? [String: Any]
+        guard let challenge = reply?["challenge"] as? String else {
+            throw HTTPFailure(status: 200, code: nil, detail: "no challenge in the reply")
+        }
+        return challenge
+    }
+
+    func claimAttested(_ attestation: SDBind.Attestation) async throws -> (deviceID: Int, alreadyOwned: Bool) {
+        let reply = try await call("POST", "v1/claims/attested",
+                                   body: ["device_id": attestation.deviceID, "kid": attestation.kid,
+                                          "challenge": attestation.challenge, "tag": attestation.tag],
+                                   log: "{attestation for \(attestation.deviceID)}") as? [String: Any]
+        guard let id = reply?["device_id"] as? Int else {
+            throw HTTPFailure(status: 200, code: nil, detail: "no device id in the reply")
+        }
+        return (id, reply?["already_owned"] as? Bool ?? false)
+    }
+
+    func explainAttested(_ error: Error) -> (reason: String, ownedElsewhere: Bool)? {
+        guard let failure = error as? HTTPFailure else { return nil }
+        return Onboarding.attestedClaimMessage(status: failure.status, code: failure.code)
+    }
+
     private func call(_ method: String, _ path: String, body: [String: Any]? = nil, log: String? = nil) async throws -> Any? {
         var request = URLRequest(url: base.appendingPathComponent(path))
         request.httpMethod = method
