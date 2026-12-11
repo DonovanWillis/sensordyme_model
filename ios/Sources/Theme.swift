@@ -72,7 +72,7 @@ enum SD {
         /// A focused field or the selected option.
         static let borderFocus = Color.sdTheme(light: 0x0B63CE, dark: 0xF2F1ED).opacity(0.55)
 
-        /// The interactive colour. Light: ORYN blue (5.6:1 on white, so it can
+        /// The interactive colour. Light: ORYN blue (5.7:1 on white, so it can
         /// be a link's text too). Dark: bone. If it is the strongest colour on
         /// the screen and it isn't a status, you can tap it.
         static let accent = Color.sdTheme(light: 0x0B63CE, dark: 0xF2F1ED)

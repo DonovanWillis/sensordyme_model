@@ -68,29 +68,35 @@ own sake.
 
 ### Colour
 
-ORYN EDGE stays dark by design (the collaborator's brand, kept). Contrast below
-is on `background #0A0B0C`.
+**Light is the primary ORYN EDGE look (2026-12): warm white page, white cards
+with a hairline and a soft shadow, ORYN blue for anything you can act on.**
+Dark keeps the original ink palette and is a choice in Settings → App
+preferences (Light / Dark / Match iPhone). Every token is a light/dark pair
+(`Color.sdTheme(light:dark:lightHC:darkHC:)`), and text and line tokens also
+carry an Increase Contrast value in each theme. `tests/test_ios_contrast.py`
+checks both themes. Contrast below is on each theme's page.
 
-| Token | Value | Use | Contrast |
+| Token | Light | Dark | Use |
 |---|---|---|---|
-| `background` | `#0A0B0C` ink-900 | page | n/a |
-| `surface` | `#0F1112` ink-850 | grouped surfaces (rare) | n/a |
-| `surfaceRaised` | `#141618` ink-800 | controls, keys | n/a |
-| `field` | `#191C1E` ink-750 | inputs, dock | n/a |
-| `canvas` | `#000000` | behind video | n/a |
-| `textPrimary` | `#F2F1ED` bone-50 | titles, values | 17.9:1 |
-| `textSecondary` | `#B6BABE` steel-200 | body, details | 10.2:1 |
-| `textTertiary` | `#8F959B` steel-300 | captions, metadata | 6.4:1 |
-| `textDisabled` | `#6C7278` steel-400 | placeholders only | 3.9:1 |
-| `accent` | bone | the one interactive colour | n/a |
-| `signal` | `#FF6A2B` | ORYN/Jupiter brand moment, LIVE dot | n/a |
-| `success` | `#8DBF63` | device-confirmed ready / working only | n/a |
-| `warning` | `#E9B949` | starting, degraded, stale, waiting | n/a |
-| `danger` | `#E5544B` | failed, refused, critical alert | n/a |
-| `offline` | `#6C7278` | offline, stopped, unknown | n/a |
-| `plate` / `plateStrong` | black 60 % / 70 % | label and control plates over video | n/a |
-| `plateEdge` | white 8 % | hairline around a plate, camera tile or ink control | n/a |
-| `switchOn` | signal | the track of a switch that is on (a bone track hid the white knob) | n/a |
+| `background` | `#F6F5F2` warm white | `#0A0B0C` ink-900 | page |
+| `surface` | `#FFFFFF` | `#0F1112` | cards, grouped rows |
+| `surfaceRaised` | `#F1F0EC` | `#141618` | chips, tiles inside cards |
+| `field` | `#F1F0EC` | `#191C1E` | inputs, the dock |
+| `canvas` | `#000000` | `#000000` | behind video (both themes) |
+| `textPrimary` | `#1C1C1E` (15.6:1) | `#F2F1ED` (17.9:1) | titles, values |
+| `textSecondary` | `#55585E` (6.5:1) | `#B6BABE` (10.2:1) | body, details |
+| `textTertiary` | `#676A70` (5.0:1) | `#8F959B` (6.4:1) | captions, metadata |
+| `textDisabled` | `#9A9DA2` | `#6C7278` | placeholders only |
+| `accent` | `#0B63CE` ORYN blue (5.7:1 on white) | bone | the one interactive colour |
+| `accentMuted` | `#E8F0FB` | `#202326` | selected chip, icon halo |
+| `signal` | `#FF6A2B` | `#FF6A2B` | ORYN/Jupiter brand moment, LIVE dot |
+| `success` | `#2E7D3F` | `#8DBF63` | device-confirmed ready / working only |
+| `warning` | `#9A5B00` | `#E9B949` | starting, degraded, stale, waiting |
+| `danger` | `#C8312A` | `#E5544B` | failed, refused, critical alert |
+| `offline` | `#8A8D92` | `#6C7278` | offline, stopped, unknown |
+| `switchOn` | accent blue | signal | a switch that is on |
+| `shadow` | ink 7 % | (near none) | a card's lift in light |
+| `plate` / `plateStrong` | black 60 % / 70 % | same | label and control plates over video |
 
 Rule: **colour is never the only carrier.** Every state also has a word and a
 distinct SF Symbol (section 6).
@@ -125,11 +131,11 @@ Rows inside a section use `sm`.
 
 | Token | Value | Use |
 |---|---|---|
-| `sm` | 6 | small tags |
-| `md` | 10 | buttons, fields |
-| `lg` | 14 | control surfaces, keys |
-| `xl` | 18 | sheets' inner groups |
-| `camera` | 22 | camera viewport (nested 22 → 14 → 10 keeps concentric spacing) |
+| `sm` | 8 | small tags |
+| `md` | 12 | buttons, fields, controls |
+| `lg` | 20 | cards |
+| `xl` | 24 | sheets' inner groups |
+| `camera` | 24 | camera viewport (nested 24 → 20 → 12 keeps concentric spacing) |
 | capsule | full | chips, the Jupiter dock, floating camera controls |
 
 ### Materials and depth
@@ -139,9 +145,10 @@ Rows inside a section use `sm`.
   `.ultraThinMaterial` over a tinted ink fill. **Reduce Transparency** swaps
   it for an opaque `field` fill with a hairline, and the screen stays fully
   legible.
-- Nothing else is translucent. Depth is shown by surface steps (ink-900 → 850 →
-  800 → 750), a single top highlight hairline on floating surfaces, and one
-  soft shadow (y 8, radius 24, 35 % black) on floating surfaces only.
+- Nothing else is translucent. In light, depth is a white card on the warm
+  page with a 0.5 pt hairline and one soft shadow (`SD.Elevation`: y 4,
+  radius 14, ink 7 %); floating surfaces lift further (y 8, radius 24). In
+  dark, depth is the surface steps (ink-900 → 850 → 800 → 750).
 - No blur over live video. Overlays on the camera are opaque-ish black plates
   (60 %) so their contrast does not depend on the picture.
 
