@@ -373,7 +373,7 @@ final class OrynJourneysUITests: XCTestCase {
         let banner = element("banner.message")
         waitFor(banner, labelContains: "couldn't read its reply", timeout: 45)
         XCTAssertFalse(banner.label.contains("correct format"), "no raw decoder text: \(banner.label)")
-        XCTAssertFalse(banner.label.contains("Can't reach the server"),
+        XCTAssertFalse(banner.label.contains("Can't reach"),
                        "the server answered: the headline must not say it is unreachable: \(banner.label)")
         XCTAssertTrue(card.exists, "the last good list stays on screen")
         waitFor(card, labelContains: "Unknown", timeout: 15)  // not a stale "Online"
@@ -401,9 +401,11 @@ final class OrynJourneysUITests: XCTestCase {
         defer { Stack.post("/mode?m=pass") }
         launch()
         let banner = element("banner.message")
-        waitFor(banner, labelContains: "Can't reach the server", timeout: 60)
-        XCTAssertTrue(banner.label.contains("Settings") || banner.label.contains("backend"),
-                      "the message says what to check: \(banner.label)")
+        waitFor(banner, labelContains: "Can't reach", timeout: 60)
+        XCTAssertTrue(banner.label.contains("server") || banner.label.contains("backend"),
+                      "the message says what is unreachable: \(banner.label)")
+        XCTAssertFalse(banner.label.contains("Manual server address"),
+                       "no error points at a manual address (contract §6.5): \(banner.label)")
         shot("20b_server_down")
         let mark = Stack.proxyRequests(since: 0).next
         Stack.post("/mode?m=pass")
@@ -593,7 +595,7 @@ final class OrynJourneysUITests: XCTestCase {
             for raw in ["<", "{", "request failed", "correct format"] {
                 XCTAssertFalse(banner.label.contains(raw), "\(fault.mode): no raw reply text: \(banner.label)")
             }
-            XCTAssertFalse(banner.label.contains("Can't reach the server"),
+            XCTAssertFalse(banner.label.contains("Can't reach"),
                            "\(fault.mode): the server answered; the headline must not say otherwise: \(banner.label)")
             waitFor(card, labelContains: "Unknown", timeout: 15)
             shot(fault.shot)
@@ -705,11 +707,7 @@ final class OrynJourneysUITests: XCTestCase {
     func test33_BluetoothPairingToBackend() throws {
         let mark = Stack.proxyRequests(since: 0).next
         try pairOverBluetooth()
-        let claim = app.textFields["setup.claimCode"]
-        XCTAssertTrue(claim.waitForExistence(timeout: 90), "after joining, the account step")
-        shot("33a_claim_step")
-        enter(Stack.state()["claim_code"] as? String ?? "", into: claim)
-        fingerTap(app.buttons["setup.claim"])
+        claimIfAsked(shotName: "33a_claim_step")
         finishSetup()
         let card = app.buttons["device.card"]
         XCTAssertTrue(card.waitForExistence(timeout: 30), "the paired device is listed")
@@ -726,7 +724,8 @@ final class OrynJourneysUITests: XCTestCase {
     func test34_AutomaticClaimNoCode() throws {
         try pairOverBluetooth()
         try Stack.expectingContractGap("automatic claim (sd-claim-v1: BLE attest + POST /v1/claims/attested)") {
-            let asked = app.textFields["setup.claimCode"].waitForExistence(timeout: 60)
+            let code = app.textFields["setup.claimCode"], offer = app.buttons["setup.claim.useCode"]
+            let asked = Stack.waitUntil(timeout: 60) { code.exists || offer.exists }
             XCTAssertFalse(asked, "the user is not asked for a claim code")
             XCTAssertTrue(Stack.waitUntil(timeout: 60) { Stack.state()["device_id"] is Int },
                           "the device is on the account without any code typed")
@@ -791,10 +790,7 @@ final class OrynJourneysUITests: XCTestCase {
         XCTAssertTrue(again.waitForExistence(timeout: 10), "the way back is offered: \(failure.label)")
         fingerTap(again)
         try pairOverBluetooth(relaunch: false)
-        let claim = app.textFields["setup.claimCode"]
-        XCTAssertTrue(claim.waitForExistence(timeout: 90), "after the retry, the account step")
-        enter(Stack.state()["claim_code"] as? String ?? "", into: claim)
-        fingerTap(app.buttons["setup.claim"])
+        claimIfAsked(shotName: "37b_claim_step")
         finishSetup()
         XCTAssertTrue(app.buttons["device.card"].waitForExistence(timeout: 30), "paired after the retry")
         shot("37b_paired_after_retry")
@@ -853,6 +849,12 @@ final class OrynJourneysUITests: XCTestCase {
         fingerTap(connect)
         let field = app.textFields["setup.code"]
         XCTAssertTrue(field.waitForExistence(timeout: 30), "the setup code is asked for")
+        // On a retry the field still holds the code typed the first time: replace it.
+        let previous = landedCount(field)
+        if previous > 0 {
+            focus(field)
+            app.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: previous))
+        }
         enter(code, into: field)
         fingerTap(app.buttons["setup.prove"])
         let network = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "SensorDyme Lab")).firstMatch
@@ -865,6 +867,24 @@ final class OrynJourneysUITests: XCTestCase {
         fingerTap(app.buttons["setup.wifi.send"])
         XCTAssertTrue(Stack.waitUntil(timeout: 120) { Stack.state()["device_reported"] as? Bool == true },
                       "the device joined Wi-Fi and reported to the stack's backend")
+    }
+
+    /// The account step after the join, on either app flow: today's typed claim
+    /// code; with contract §6.2, "Enter a claim code instead" first for a device
+    /// that could not vouch -- or nothing at all when it did (automatic claim).
+    private func claimIfAsked(shotName: String) {
+        let code = app.textFields["setup.claimCode"], offer = app.buttons["setup.claim.useCode"]
+        let skip = app.buttons["setup.mode.skip"], done = app.buttons["setup.done"]
+        XCTAssertTrue(Stack.waitUntil(timeout: 120) { code.exists || offer.exists || skip.exists || done.exists },
+                      "after joining: the account step, or the device already on the account")
+        shot(shotName)
+        if offer.exists && !code.exists {
+            fingerTap(offer)
+            XCTAssertTrue(code.waitForExistence(timeout: 10), "the claim-code field after 'Enter a claim code instead'")
+        }
+        guard code.exists else { return }  // claimed automatically (sd-claim-v1)
+        enter(Stack.state()["claim_code"] as? String ?? "", into: code)
+        fingerTap(app.buttons["setup.claim"])
     }
 
     /// Past the mode step (whichever the flow shows) to Done, then Done.

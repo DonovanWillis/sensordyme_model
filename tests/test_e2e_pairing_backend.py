@@ -360,7 +360,7 @@ def test_s19_wrong_setup_code_is_refused_and_nothing_is_sent(world):
         central.close()
 
 
-@pytest.mark.xfail(strict=True, reason=(
+@pytest.mark.xfail(not hasattr(pop.PopAuthenticator, "disconnected"), strict=True, reason=(
     "KNOWN DEFECT D2 (docs/E2E_PAIRING_MATRIX.md): after a proof, a dropped Bluetooth link leaves the "
     "device in PROVEN; every new hello is refused 'busy: setup is proven' until proven_ttl_s (120 s) "
     "expires -- services/ble_pop.py has no link-loss reset"))
@@ -615,8 +615,13 @@ def test_s25_legacy_device_gets_no_bind_messages(world):
     a: Backend = world["a"]
     legacy = Peripheral(world["root"], a, index=2, auth="legacy").start()
     world["extra"].append(legacy) if "extra" in world else world.setdefault("extra", [legacy])
-    central = legacy.central()
+    central = Central("127.0.0.1", legacy.port, timeout_s=15)
     try:
+        central.scan()
+        central.connect()
+        if CHAR_AUTH_UUID not in central.characteristics:
+            return  # no proof-of-possession channel at all: nothing to send `bind` on
+        central.subscribe(CHAR_AUTH_UUID)
         reply = PopClient(central, legacy.setup_code, legacy.device_id).exchange(
             {"op": "bind", "iv": pop.b64e(os.urandom(12)), "ct": pop.b64e(os.urandom(32))})
         assert reply.get("op") == "error", reply

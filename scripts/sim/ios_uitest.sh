@@ -186,6 +186,9 @@ need_space 1843 "the test run"
 set +e
 TEST_RUNNER_ORYN_UITEST_SHOTS="$OUT/shots" TEST_RUNNER_ORYN_UITEST_ARGS="${ORYN_UITEST_ARGS:-}" \
 TEST_RUNNER_ORYN_UITEST_REQUIRE_STACK=1 \
+TEST_RUNNER_ORYN_UITEST_BINDING_FIXED="${ORYN_UITEST_BINDING_FIXED:-}" \
+TEST_RUNNER_ORYN_UITEST_CONTRACT_DONE="${ORYN_UITEST_CONTRACT_DONE:-}" \
+TEST_RUNNER_ORYN_UITEST_DEFECTS_FIXED="${ORYN_UITEST_DEFECTS_FIXED:-}" \
   xcodebuild test-without-building -xctestrun "$RUNFILE" "${DEST[@]}" -parallel-testing-enabled NO \
   -collect-test-diagnostics never -resultBundlePath "$OUT/result.xcresult" ${ONLY[@]+"${ONLY[@]}"} \
   > "$OUT/xcodebuild.log" 2>&1
