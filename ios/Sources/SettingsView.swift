@@ -84,6 +84,7 @@ struct SettingsView: View {
                         Label("Alert sound on this iPhone", systemImage: "speaker.wave.2")
                     }
                     .accessibilityIdentifier("settings.alertSound")
+                    .sdSwitchTint()
                     NavigationLink {
                         BackgroundAlertsSettingsView()
                     } label: {

@@ -128,7 +128,7 @@ struct DemoTriggerView: View {
                             .accessibilityLabel("Sent")
                     } else {
                         Image(systemName: "play.fill")
-                            .font(.caption)
+                            .font(SD.Typography.caption)
                             .foregroundStyle(SD.Colors.accent)
                             .accessibilityHidden(true)
                     }

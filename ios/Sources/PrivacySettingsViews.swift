@@ -192,6 +192,7 @@ struct CameraModeRow: View {
                 }
                 .disabled(!CameraModeControl.switchEnabled(presentation, sending: sending))
                 .accessibilityIdentifier("settings.cameraMode.\(device.id)")
+                .sdSwitchTint()
             } else {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Camera only while stopped")

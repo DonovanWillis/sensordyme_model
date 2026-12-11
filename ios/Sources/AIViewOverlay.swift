@@ -156,7 +156,7 @@ private struct FootagePlate: ViewModifier {
         content
             .padding(.horizontal, 9)
             .padding(.vertical, 5)
-            .background(Capsule().fill(Color.black.opacity(0.7)))
+            .background(Capsule().fill(SD.Colors.plateStrong))
             .overlay(Capsule().strokeBorder((tint ?? .white).opacity(tint == nil ? 0.08 : 0.55), lineWidth: 1))
     }
 }
@@ -221,7 +221,7 @@ struct AIViewToggle: View {
             .foregroundStyle(isOn ? SD.Colors.textOnAccent : SD.Colors.textPrimary)
             .padding(.horizontal, 11)
             .frame(minHeight: 32)
-            .background(Capsule().fill(isOn ? SD.Colors.accent : Color.black.opacity(0.7)))
+            .background(Capsule().fill(isOn ? SD.Colors.accent : SD.Colors.plateStrong))
             .overlay(Capsule().strokeBorder(Color.white.opacity(isOn ? 0 : 0.12), lineWidth: 1))
             .frame(minHeight: 44)
             .contentShape(Rectangle())

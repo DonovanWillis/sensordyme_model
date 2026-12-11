@@ -89,6 +89,7 @@ struct DeviceDetailView: View {
     /// here, so scrolling does not re-evaluate this screen.
     @State private var dockModel = JupiterDockModel()
     @State private var showHistory = false
+    @State private var showReport = false
     @State private var renameError: String?
 
     // Preset library (PresetLibrary.swift). The catalog is the server's when it
@@ -218,6 +219,18 @@ struct DeviceDetailView: View {
                 .padding(.horizontal, SD.Space.md)
                 .padding(.top, SD.Space.xs)
                 .padding(.bottom, SD.Space.xs)
+                // Content fades out before it meets the dock and the tab bar,
+                // rather than showing half-lines between two floating surfaces.
+                .background(alignment: .bottom) {
+                    LinearGradient(stops: [.init(color: SD.Colors.background.opacity(0), location: 0),
+                                           .init(color: SD.Colors.background.opacity(0.92), location: 0.45),
+                                           .init(color: SD.Colors.background, location: 1)],
+                                   startPoint: .top, endPoint: .bottom)
+                        .padding(.top, -SD.Space.lg)
+                        .ignoresSafeArea(edges: .bottom)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
         }
         .orynScreen()
         .navigationTitle(device.name)
@@ -225,6 +238,9 @@ struct DeviceDetailView: View {
         .modifier(HidesNavigationTitle())
         .navigationDestination(isPresented: $showHistory) {
             EventHistoryView(device: device, initialEvents: events)
+        }
+        .navigationDestination(isPresented: $showReport) {
+            ReportsView(device: device)
         }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -397,6 +413,12 @@ struct DeviceDetailView: View {
             } else if DebugLaunch.openHistory {
                 try? await Task.sleep(for: .seconds(1.5))  // after the push settles, as above
                 showHistory = true
+            } else if DebugLaunch.openReport {
+                try? await Task.sleep(for: .seconds(1.5))
+                showReport = true
+            } else if DebugLaunch.openZones {
+                try? await Task.sleep(for: .seconds(1.5))
+                showZones = true
             } else if let which = DebugLaunch.openEvent {
                 try? await Task.sleep(for: .seconds(1.5))
                 selectedEvent = which == "experimental" ? events.first(where: \.isExperimental) : events.first
@@ -911,7 +933,7 @@ struct DeviceDetailView: View {
             aboutRow("Device ID", device.hardwareId ?? "Not reported yet")
             aboutRow("Set up for", device.status?.roleTitle ?? "Not reported yet")
             aboutRow("Last report", device.lastSeen.map {
-                Self.relative.localizedString(for: Date(timeIntervalSince1970: $0), relativeTo: now)
+                Self.ago(Date(timeIntervalSince1970: $0), now: now)
             } ?? "Never")
         }
         .accessibilityIdentifier("detail.about")
@@ -1035,13 +1057,13 @@ struct DeviceDetailView: View {
                 if paused || component.detail == CapabilityHealth.pausedDetail {
                     // Stopped on purpose (M8.2): paused, not unknown and not a fault.
                     Image(systemName: "pause.circle")
-                        .font(.caption)
+                        .font(SD.Typography.caption)
                         .foregroundStyle(SD.Colors.textTertiary)
                 } else if component.isKnown {
                     Circle().fill(component.status.tint).frame(width: 7, height: 7)
                 } else {
                     Image(systemName: "questionmark.circle")
-                        .font(.caption)
+                        .font(SD.Typography.caption)
                         .foregroundStyle(SD.Colors.textTertiary)
                 }
             }
@@ -1084,9 +1106,7 @@ struct DeviceDetailView: View {
             .accessibilityHint("Draw where rules apply")
             .accessibilityIdentifier("detail.zones")
 
-            NavigationLink {
-                ReportsView(device: device)
-            } label: {
+            Button { showReport = true } label: {
                 InstrumentKey(icon: "chart.bar", title: "Report")
             }
             .buttonStyle(SDPressStyle())
@@ -1147,7 +1167,7 @@ struct DeviceDetailView: View {
         guard let latest = events.first else { return "Nothing to report yet" }
         let title = latest.type.replacingOccurrences(of: "_", with: " ").capitalized
         if let date = latest.date {
-            return "\(title) · \(Self.relative.localizedString(for: date, relativeTo: .now))"
+            return "\(title) · \(Self.ago(date, now: .now))"
         }
         return title
     }
@@ -1157,6 +1177,12 @@ struct DeviceDetailView: View {
         formatter.unitsStyle = .short
         return formatter
     }()
+
+    /// How long ago, never in the future. `now` advances on the 4 s tick, so
+    /// a report that landed since the last tick read "in 0 sec.".
+    static func ago(_ date: Date, now: Date) -> String {
+        now.timeIntervalSince(date) < 5 ? "Just now" : relative.localizedString(for: date, relativeTo: now)
+    }
 
     // MARK: Mode
 
@@ -1386,7 +1412,7 @@ struct DeviceDetailView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .tint(SD.Colors.accent)
+            .sdSwitchTint()
             .disabled(pending || !deviceLive)
             .accessibilityIdentifier("node.toggle.people_counter")
             if let message = nodeError ?? DeviceRefusal.forNode("people_counter", status: device.status,

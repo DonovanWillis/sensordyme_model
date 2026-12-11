@@ -41,7 +41,7 @@ struct SurroundingDetections: View {
                         }
                         Spacer()
                         Image(systemName: expanded ? "chevron.up" : "chevron.down")
-                            .font(.caption)
+                            .font(SD.Typography.caption)
                             .foregroundStyle(SD.Colors.textTertiary)
                     }
                 }

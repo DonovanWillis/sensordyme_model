@@ -75,7 +75,7 @@ struct NetworkRow: View {
 
                 if network.secured {
                     Image(systemName: "lock.fill")
-                        .font(.caption)
+                        .font(SD.Typography.caption)
                         .foregroundStyle(SD.Colors.textTertiary)
                 }
                 Image(systemName: isSelected ? "checkmark.circle.fill" : "chevron.right")

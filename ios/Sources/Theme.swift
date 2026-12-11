@@ -80,6 +80,23 @@ enum SD {
         static let danger = Color(hex: 0xE5544B)        // data-alert
         static let dangerMuted = Color(hex: 0x231110)
         static let offline = Color(hex: 0x6C7278)       // steel-400
+
+        // Over footage. Opaque-ish black plates, so a label's contrast never
+        // depends on the picture under it (docs/IOS_DESIGN_SYSTEM.md §3), and
+        // the one faint hairline that edges a plate or a control drawn on ink.
+        /// A label or control plate over video (chips, the close button).
+        static let plate = Color.black.opacity(0.6)
+        /// A plate that carries a sentence rather than a word.
+        static let plateStrong = Color.black.opacity(0.7)
+        /// The hairline around a plate, a camera tile or an ink control.
+        static let plateEdge = Color.white.opacity(0.08)
+        /// A quiet fill for an inactive control drawn on ink (a send key with
+        /// nothing to send).
+        static let inkControl = Color.white.opacity(0.08)
+
+        /// The track of a switch that is on. Signal, not bone: on a bone track
+        /// the white knob all but disappeared, so on and off read alike.
+        static let switchOn = signal
     }
 
     // MARK: Typography
@@ -429,7 +446,10 @@ private struct SDButtonBody: View {
                 RoundedRectangle(cornerRadius: SD.Radius.md, style: .continuous)
                     .strokeBorder(borderColor, lineWidth: 1)
             )
-            .opacity(isEnabled ? (configuration.isPressed ? 0.78 : 1) : 0.4)
+            // A disabled outlined key often states something ("Running on
+            // Demo Unit"), so it stays readable (about 6:1); a disabled
+            // primary dims further, so it never reads as the next step.
+            .opacity(isEnabled ? (configuration.isPressed ? 0.78 : 1) : (kind == .secondary ? 0.6 : 0.4))
             .scaleEffect(configuration.isPressed ? 0.985 : 1)
             .sdAnimation(SD.Motion.quick, value: configuration.isPressed)
             .contentShape(Rectangle())
@@ -557,6 +577,56 @@ struct SDStatusPill: View {
         .background(Capsule().fill(status.wash))
         .accessibilityElement(children: .combine)
         .accessibilityLabel(text ?? status.label)
+    }
+}
+
+/// A neutral word in a quiet capsule: a record's own state ("Requested"),
+/// where no device truth is involved, so it takes no status colour.
+struct SDTag: View {
+    let text: String
+
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text)
+            .font(SD.Typography.caption.weight(.semibold))
+            .foregroundStyle(SD.Colors.textSecondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, SD.Space.xs + 2)
+            .padding(.vertical, SD.Space.xxs)
+            .background(Capsule().fill(SD.Colors.surfaceRaised))
+    }
+}
+
+// MARK: - Inputs
+
+/// The ORYN text field surface: ink-750 fill, a hairline that brightens while
+/// the field has focus. One treatment for every free-text input.
+struct SDFieldSurface: ViewModifier {
+    var focused = false
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: SD.Radius.md, style: .continuous)
+        content
+            .font(SD.Typography.body)
+            .foregroundStyle(SD.Colors.textPrimary)
+            .padding(.horizontal, SD.Space.sm + 2)
+            .padding(.vertical, SD.Space.sm)
+            .background(shape.fill(SD.Colors.field))
+            .overlay(shape.strokeBorder(focused ? SD.Colors.borderFocus : SD.Colors.border, lineWidth: 1))
+            .sdAnimation(SD.Motion.quick, value: focused)
+    }
+}
+
+extension View {
+    func sdFieldSurface(focused: Bool = false) -> some View {
+        modifier(SDFieldSurface(focused: focused))
+    }
+
+    /// The ORYN switch: a signal track when on (see `SD.Colors.switchOn`).
+    /// The app's root tint is bone, which every Toggle inherited.
+    func sdSwitchTint() -> some View {
+        tint(SD.Colors.switchOn)
     }
 }
 

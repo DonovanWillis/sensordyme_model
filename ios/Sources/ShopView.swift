@@ -25,20 +25,32 @@ struct ShopView: View {
     /// own docs — found by an explicit sweep of the codebase for this exact
     /// pattern after fixing it on the two screens where it was first reported.
     @State private var reloadGuard = LatestRequestGuard()
+    @FocusState private var addressFocused: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     private let unitPrice = 199
+
+    private var addressReady: Bool {
+        address.trimmingCharacters(in: .whitespaces).count >= 10
+    }
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 16) {
+                VStack(alignment: .leading, spacing: SD.Space.xl) {
                     if state.isDemo { demoNotice }
-                    productCard
+                    product
                     orderForm
                     historySection
                 }
-                .padding()
+                .padding(.horizontal, SD.Space.md)
+                .padding(.top, SD.Space.xs)
+                .padding(.bottom, SD.Space.xl)
+                .sdAnimation(SD.Motion.standard, value: placedOrderID)
+                .sdAnimation(SD.Motion.standard, value: errorMessage)
+                .sdAnimation(SD.Motion.standard, value: orderHistory.map(\.id))
             }
+            .scrollDismissesKeyboard(.interactively)
             .orynScreen()
             .navigationTitle("Shop")
             .task { await reloadOrders() }
@@ -46,34 +58,44 @@ struct ShopView: View {
         }
     }
 
-    private var productCard: some View {
-        VStack(spacing: 14) {
+    // MARK: Product
+
+    /// The unit on the same camera-shaped tile the device list uses (a
+    /// representation, never a product photo the app doesn't have), then its
+    /// name, what it does and the price on open space.
+    private var product: some View {
+        VStack(alignment: .leading, spacing: SD.Space.md) {
             ZStack {
-                RoundedRectangle(cornerRadius: SD.Radius.lg, style: .continuous).fill(SD.Colors.canvas)
-                RoundedRectangle(cornerRadius: SD.Radius.lg, style: .continuous).strokeBorder(SD.Colors.borderStrong, lineWidth: 1)
+                SD.Colors.canvas
                 CameraGrid().stroke(SD.Colors.border, lineWidth: 1)
-                    .clipShape(RoundedRectangle(cornerRadius: SD.Radius.lg, style: .continuous))
-                VStack(spacing: 10) {
-                    OrynMark(height: 54)
-                    Text("SensorDyme Unit")
-                        .font(SD.Typography.title)
-                        .foregroundStyle(SD.Colors.textPrimary)
-                    // Not "every mode": a unit's role (how it is mounted) rules some out (M8.4).
-                    Text("IR night vision · on-device AI")
-                        .sdEyebrowFont()
-                        .tracking(1)
-                        .multilineTextAlignment(.center)
-                        .foregroundStyle(SD.Colors.textTertiary)
-                        .padding(.horizontal, SD.Space.md)
-                }
-                .padding(.vertical, 30)
+                OrynMark(height: 48)
+                    .accessibilityHidden(true)
             }
+            .frame(height: 168)
+            .clipShape(RoundedRectangle(cornerRadius: SD.Radius.camera, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: SD.Radius.camera, style: .continuous)
+                    .strokeBorder(SD.Colors.plateEdge, lineWidth: 1)
+            )
+
+            VStack(alignment: .leading, spacing: SD.Space.xxs) {
+                Text("SensorDyme Unit")
+                    .font(SD.Typography.title)
+                    .foregroundStyle(SD.Colors.textPrimary)
+                    .accessibilityAddTraits(.isHeader)
+                // Not "every mode": a unit's role (how it is mounted) rules some out (M8.4).
+                Text("IR night vision · on-device AI")
+                    .font(SD.Typography.callout)
+                    .foregroundStyle(SD.Colors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
             // Price and quantity side by side; stacked when the text size
-            // leaves no room (the fixed-size stepper pushed off the card).
+            // leaves no room (the fixed-size stepper pushed off the screen).
             ViewThatFits(in: .horizontal) {
-                HStack {
+                HStack(alignment: .center) {
                     price
-                    Spacer()
+                    Spacer(minLength: SD.Space.md)
                     quantityStepper
                 }
                 VStack(alignment: .leading, spacing: SD.Space.sm) {
@@ -83,64 +105,93 @@ struct ShopView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .brandCard()
     }
 
     private var price: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text("$\(unitPrice)").font(.title2.weight(.heavy))
-            Text("No payment in the app").font(.caption).foregroundStyle(SD.Colors.textSecondary)
+            Text("$\(unitPrice)")
+                .font(SD.Typography.metric.weight(.semibold))
+                .foregroundStyle(SD.Colors.textPrimary)
+            Text("Per unit · no payment in the app")
+                .font(SD.Typography.caption)
+                .foregroundStyle(SD.Colors.textTertiary)
+                .fixedSize(horizontal: false, vertical: true)
         }
+        .accessibilityElement(children: .combine)
     }
 
     private var quantityStepper: some View {
         Stepper(value: $quantity, in: 1...25) {
-            Text("Qty \(quantity)").font(.headline).monospacedDigit()
+            Text("Qty \(quantity)")
+                .font(SD.Typography.label)
+                .monospacedDigit()
+                .foregroundStyle(SD.Colors.textPrimary)
         }
         .fixedSize()
         .accessibilityLabel("Quantity")
         .accessibilityValue("\(quantity)")
     }
 
+    // MARK: Order
+
     private var orderForm: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Ship to").font(.headline)
+        VStack(alignment: .leading, spacing: SD.Space.sm) {
+            SDSectionHeader(title: "Ship to")
             TextField("Full shipping address", text: $address, axis: .vertical)
                 .lineLimit(2...4)
-                .padding(12)
-                .background(RoundedRectangle(cornerRadius: SD.Radius.md, style: .continuous).fill(SD.Colors.field))
-                .overlay(RoundedRectangle(cornerRadius: SD.Radius.md, style: .continuous).strokeBorder(SD.Colors.borderStrong))
+                .textContentType(.fullStreetAddress)
+                .focused($addressFocused)
+                .sdFieldSurface(focused: addressFocused)
 
             Button {
+                addressFocused = false
                 placeOrder()
             } label: {
                 if placing {
                     ProgressView().tint(SD.Colors.textOnAccent)
                 } else {
                     Text("Send order request · est. $\(unitPrice * quantity)")
+                        .monospacedDigit()
                 }
             }
-            .buttonStyle(BrandButtonStyle())
-            .disabled(placing || address.trimmingCharacters(in: .whitespaces).count < 10)
+            .buttonStyle(SDButtonStyle())
+            .disabled(placing || !addressReady)
+            .sensoryFeedback(.impact(weight: .light), trigger: placing) { _, new in new }
+            .padding(.top, SD.Space.xxs)
 
-            Text("This sends an order request. You won't be charged here; we'll contact you to confirm the order and arrange payment before anything ships.")
-                .font(.caption)
+            // A disabled button says why it is disabled.
+            Text(addressReady || placing
+                 ? "This sends an order request. You won't be charged here; we'll contact you to confirm the order and arrange payment before anything ships."
+                 : "Add the full shipping address to send a request. You won't be charged here; we'll contact you to confirm the order and arrange payment before anything ships.")
+                .font(SD.Typography.caption)
                 .foregroundStyle(SD.Colors.textTertiary)
                 .fixedSize(horizontal: false, vertical: true)
 
             if let placedOrderID {
+                // Bone, not green: green means a device confirmed something.
                 Label(state.isDemo
                       ? "Demo request #\(placedOrderID) recorded on this iPhone — not sent anywhere"
                       : "Request #\(placedOrderID) received — not yet confirmed or charged",
                       systemImage: "checkmark.circle")
-                    .font(.subheadline.bold())
-                    .foregroundStyle(SD.Colors.success)
+                    .font(SD.Typography.label)
+                    .foregroundStyle(SD.Colors.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(SD.Space.sm)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: SD.Radius.md, style: .continuous)
+                            .fill(SD.Colors.surfaceRaised)
+                    )
+                    .transition(.opacity)
             }
             if let errorMessage {
-                Text(errorMessage).font(.callout).foregroundStyle(SD.Colors.danger)
+                Label(errorMessage, systemImage: "exclamationmark.triangle")
+                    .font(SD.Typography.callout)
+                    .foregroundStyle(SD.Colors.danger)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .transition(.opacity)
             }
         }
-        .brandCard()
     }
 
     /// The demo account's orders live in memory on this iPhone: the screen
@@ -155,48 +206,72 @@ struct ShopView: View {
             .accessibilityIdentifier("shop.demo")
     }
 
+    // MARK: History
+
     /// Order history in all its states: loading (first fetch), failed with
     /// nothing to show, the list (with a banner if a refresh failed), or none.
-    @ViewBuilder private var historySection: some View {
-        if !orderHistory.isEmpty {
-            if let loadError {
-                ConnectionBanner(message: loadError, title: "Order requests may be out of date") { await reloadOrders() }
+    private var historySection: some View {
+        VStack(alignment: .leading, spacing: SD.Space.sm) {
+            SDSectionHeader(title: "Your order requests")
+            if !orderHistory.isEmpty {
+                if let loadError {
+                    ConnectionBanner(message: loadError, title: "Order requests may be out of date") { await reloadOrders() }
+                }
+                ordersList
+            } else if !hasLoaded && loadError == nil {
+                SDLoadingState(message: "Loading your order requests…")
+            } else if let loadError {
+                SDErrorState(title: "Couldn't load your order requests", message: loadError) { await reloadOrders() }
+            } else {
+                Text("No order requests yet. A request you send appears here with its status.")
+                    .font(SD.Typography.callout)
+                    .foregroundStyle(SD.Colors.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("shop.history.empty")
             }
-            ordersCard
-        } else if !hasLoaded && loadError == nil {
-            SDLoadingState(message: "Loading your order requests…")
-        } else if let loadError {
-            SDErrorState(title: "Couldn't load your order requests", message: loadError) { await reloadOrders() }
-        } else {
-            Text("No order requests yet.")
-                .font(SD.Typography.callout)
-                .foregroundStyle(SD.Colors.textTertiary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityIdentifier("shop.history.empty")
         }
     }
 
-    private var ordersCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Your order requests").font(.headline)
-            ForEach(orderHistory) { order in
-                HStack {
-                    Image(systemName: "shippingbox.fill").foregroundStyle(SD.Colors.accent)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Order #\(order.id) — \(order.quantity) unit\(order.quantity > 1 ? "s" : "")")
-                            .font(.subheadline.bold())
-                        Text(order.address).font(.caption).foregroundStyle(SD.Colors.textSecondary).lineLimit(1)
-                    }
-                    Spacer()
-                    Text(Self.statusLabel(order.status))
-                        .font(.caption.bold())
-                        .padding(.horizontal, 10).padding(.vertical, 5)
-                        .background(Capsule().fill(.thinMaterial))
+    private var ordersList: some View {
+        VStack(spacing: 0) {
+            ForEach(Array(orderHistory.enumerated()), id: \.element.id) { index, order in
+                if index > 0 {
+                    Rectangle().fill(SD.Colors.border).frame(height: 1)
+                        .padding(.leading, SD.Space.md)
                 }
-                .padding(.vertical, 4)
+                orderRow(order)
             }
         }
-        .brandCard()
+        .background(
+            RoundedRectangle(cornerRadius: SD.Radius.lg, style: .continuous)
+                .fill(SD.Colors.surface)
+        )
+    }
+
+    private func orderRow(_ order: Order) -> some View {
+        // Side by side normally; stacked at accessibility sizes, where the tag
+        // beside a wrapping title left it a word a line.
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: SD.Space.xs))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: SD.Space.sm))
+        return layout {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Order #\(order.id) · \(order.quantity) unit\(order.quantity > 1 ? "s" : "")")
+                    .font(SD.Typography.label)
+                    .foregroundStyle(SD.Colors.textPrimary)
+                Text(order.address)
+                    .font(SD.Typography.caption)
+                    .foregroundStyle(SD.Colors.textTertiary)
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+            }
+            if !typeSize.isAccessibilitySize { Spacer(minLength: SD.Space.xs) }
+            SDTag(Self.statusLabel(order.status))
+        }
+        .padding(.horizontal, SD.Space.md)
+        .padding(.vertical, SD.Space.sm)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
     }
 
     /// "placed" is the server's word for a request nobody has acted on yet.

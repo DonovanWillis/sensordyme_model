@@ -162,7 +162,7 @@ struct JupiterDock: View {
                         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                         .foregroundStyle(canSubmit ? SD.Colors.textOnAccent : SD.Colors.textTertiary)
                         .frame(width: 32, height: 32)
-                        .background(Circle().fill(canSubmit ? SD.Colors.accent : Color.white.opacity(0.08)))
+                        .background(Circle().fill(canSubmit ? SD.Colors.accent : SD.Colors.inkControl))
                         // 32 pt as drawn; 44 pt to touch.
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())

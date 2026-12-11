@@ -49,6 +49,7 @@ struct DeviceDiagnosticsView: View {
                         HStack { ProgressView(); Text("Asking the device…") }
                     }
                     Toggle("Refresh every 2 s", isOn: $live)
+                        .sdSwitchTint()
                 } header: {
                     Text("Host")
                 } footer: {

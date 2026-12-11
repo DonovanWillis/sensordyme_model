@@ -88,6 +88,9 @@ is on `background #0A0B0C`.
 | `warning` | `#E9B949` | starting, degraded, stale, waiting | n/a |
 | `danger` | `#E5544B` | failed, refused, critical alert | n/a |
 | `offline` | `#6C7278` | offline, stopped, unknown | n/a |
+| `plate` / `plateStrong` | black 60 % / 70 % | label and control plates over video | n/a |
+| `plateEdge` | white 8 % | hairline around a plate, camera tile or ink control | n/a |
+| `switchOn` | signal | the track of a switch that is on (a bone track hid the white knob) | n/a |
 
 Rule: **colour is never the only carrier.** Every state also has a word and a
 distinct SF Symbol (section 6).
@@ -249,6 +252,9 @@ and deep links hold).
 | `SetupStepper` | Onboarding progress (`SetupProgressView`). |
 | `SetupBluetoothStatus` | Which Bluetooth problem setup has (permission, restriction, power, unsupported) and its fix (tested). |
 | `SDSurface` | Floating material with a Reduce Transparency fallback. |
+| `SDTag` | A neutral word in a capsule for a record's own state ("Requested", "Estimate"); no status colour. |
+| `sdFieldSurface` | The one free-text input surface: ink-750 fill, a hairline that brightens on focus. |
+| `sdSwitchTint` | On every `Toggle`: the app's root tint is bone, which every switch inherited. |
 
 ## 7. Accessibility
 

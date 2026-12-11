@@ -19,6 +19,10 @@ enum DebugLaunch {
     static var openJupiter: Bool { args.contains("-orynOpenJupiter") }
     /// Open the device's event history.
     static var openHistory: Bool { args.contains("-orynOpenHistory") }
+    /// Open the device's report (`Report` key).
+    static var openReport: Bool { args.contains("-orynOpenReport") }
+    /// Open the device's detection areas (`Areas` key).
+    static var openZones: Bool { args.contains("-orynOpenZones") }
     /// Open one event's detail sheet: `latest`, or `experimental` (the newest
     /// experimental observation), e.g. `-orynOpenEvent experimental`.
     static var openEvent: String? { value(after: "-orynOpenEvent") }
@@ -85,6 +89,8 @@ enum DebugLaunch {
     static let openDevice = false
     static let openJupiter = false
     static let openHistory = false
+    static let openReport = false
+    static let openZones = false
     static let openEvent: String? = nil
     static let scrollToBottom = false
     static let openCamera = false
