@@ -75,7 +75,7 @@ final class AccessibilityAuditUITests: XCTestCase {
             XCTAssertFalse(session.token.isEmpty, "the scenario controller could not sign the demo account in")
             args += ["-orynSession", session.token, session.email]
         }
-        app.launchArguments = args + extra
+        app.launchArguments = args + extra + Stack.backendAllowArguments
         app.launch()
     }
 
