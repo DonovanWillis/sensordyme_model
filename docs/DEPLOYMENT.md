@@ -421,6 +421,11 @@ Tests: `tests/test_m85_package_transfer.py` (in `make verify-release`).
 
 ## Known supply-chain risk: `mediapipe==0.10.14` is no longer on PyPI
 
+> **Resolved 2026-12-10:** the device now pins `mediapipe==0.10.18` (same
+> bundled model bytes, landmark parity verified, fresh Pi install resolves);
+> see docs/research/MEDIAPIPE_0_10_18_PARITY.md. Kept below as the record.
+
+
 Found 2026-12-09. PyPI serves no files for `mediapipe 0.10.14` any more (the only
 cp311 macOS wheel left is 0.10.21; nothing close is served for linux aarch64).
 `requirements-device.txt`, `requirements-device.lock` and `requirements.txt` all pin it, so:

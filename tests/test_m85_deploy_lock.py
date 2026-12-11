@@ -197,7 +197,9 @@ def test_gpiozero_and_lgpio_are_locked_and_simpleaudio_is_not_installed_on_the_p
     assert "simpleaudio" not in entries, "no Linux wheel: it was the one package built at install time"
     # the cp311 aarch64 lgpio wheel, and the aarch64 mediapipe wheel whose .tflite files the registry pins
     assert "a2f71fb95b149d8ac82c7c6bae70f054f6dc42a006ad35c90c7d8e54921fbcf4" in entries["lgpio"]["hashes"]
-    assert "1061d499d341e7f11dd7f18d5bee747e862db8ef47665ff777323282225d4315" in entries["mediapipe"]["hashes"]
+    # mediapipe 0.10.18 since 2026-12-10 (0.10.14 was removed from PyPI); its .tflite
+    # files are byte-identical to the pins (docs/research/MEDIAPIPE_0_10_18_PARITY.md)
+    assert "a251c9abde6d75534adcdc814e1d7853fa04774558600e29af51a7600eaa5b65" in entries["mediapipe"]["hashes"]
     assert all(e["hashes"] for e in entries.values())
     markers = deps.requirement_markers()
     assert not deps.marker_applies(markers["simpleaudio"]) and deps.marker_applies(markers["gpiozero"])

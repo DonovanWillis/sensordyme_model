@@ -18,7 +18,7 @@
 # Quote every sha256 and every version: YAML would read some of them as numbers.
 
 schema_version: 1
-registry_version: "2026-11-11.2"
+registry_version: "2026-12-10.1"
 
 # Which registered model supplies each perception capability on a shipped
 # device. Every module shares these: core/detectors.py hands every module the
@@ -247,10 +247,14 @@ models:
 
   # ---------------------------------------------------------------- face
   - id: mediapipe_face_mesh
-    version: "mediapipe-0.10.14"
+    version: "mediapipe-0.10.18"
     family: mediapipe-face-mesh
     task: face_landmarks
     artifacts:
+      # Since 2026-12-10 the runtime is mediapipe==0.10.18 (0.10.14 was removed
+      # from PyPI). Every file pinned below is byte-identical in the 0.10.18
+      # macOS and Pi cp311 aarch64 wheels, and landmark output agrees with
+      # 0.10.14 (docs/research/MEDIAPIPE_0_10_18_PARITY.md).
       # Bundled inside the mediapipe==0.10.14 wheel; refine_landmarks=True
       # selects the attention model. The same bytes ship in the macOS arm64
       # wheel (2026-11-11, m84 evidence) and in the Pi's cp311 aarch64 wheel
@@ -304,7 +308,7 @@ models:
 
   # ---------------------------------------------------------------- hands
   - id: mediapipe_hands
-    version: "mediapipe-0.10.14"
+    version: "mediapipe-0.10.18"
     family: mediapipe-hands
     task: hand_landmarks
     artifacts:
@@ -347,7 +351,7 @@ models:
 
   # ---------------------------------------------------------------- pose
   - id: mediapipe_pose
-    version: "mediapipe-0.10.14"
+    version: "mediapipe-0.10.18"
     family: mediapipe-pose
     task: pose_landmarks
     artifacts:

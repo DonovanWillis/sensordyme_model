@@ -21,7 +21,7 @@
 # detector at all, and core.detectors.get_yolo_model raises a message saying so
 # rather than degrading silently.
 
-mediapipe==0.10.14
+mediapipe==0.10.18
 opencv-python==4.10.0.84
 numpy==1.26.4
 pyyaml==6.0.2

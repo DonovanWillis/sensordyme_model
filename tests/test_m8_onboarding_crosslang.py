@@ -20,7 +20,13 @@ pytest.importorskip("cryptography")
 
 from sim import ble_harness
 
-pytestmark = pytest.mark.skipif(ble_harness.swiftc() is None, reason="needs swiftc on macOS")
+pytestmark = [
+    pytest.mark.skipif(ble_harness.swiftc() is None, reason="needs swiftc on macOS"),
+    # The module fixture compiles the Swift harness with swiftc, and that time is
+    # charged to the first test's 60 s hang timeout: 15 s alone, 33 s under
+    # `make test-fast` load (2026-12-10), where it failed once. Still bounded.
+    pytest.mark.timeout(180),
+]
 
 
 @pytest.fixture(scope="module")
