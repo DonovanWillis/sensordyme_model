@@ -1,0 +1,156 @@
+{
+ "annotation_format": "COCO json (instances: 80-class boxes+masks; person_keypoints: 17-kp COCO skeleton)",
+ "attribution": "COCO 2017 (Lin et al., 'Microsoft COCO: Common Objects in Context', ECCV 2014), annotations (c) COCO Consortium, CC BY 4.0. Each image: Flickr photo at its flickr_url under the licence named by its licence_id; author names are not distributed by COCO.",
+ "class_mapping": {
+  "product_classes": {
+   "backpack": "security (left object)",
+   "bed": "baby/elderly context (in-bed vs floor)",
+   "bicycle": "outdoor zones",
+   "bottle": "driver drinking, hazards",
+   "bowl": "household",
+   "bus": "outdoor zones",
+   "car": "outdoor zones",
+   "cat": "pet vs intruder in security zones",
+   "cell phone": "driver phone use, baby monitoring hazard",
+   "chair": "elderly context",
+   "clock": "household",
+   "couch": "elderly context",
+   "cup": "driver drinking",
+   "dining table": "household context",
+   "dog": "pet vs intruder in security zones",
+   "handbag": "security (left object)",
+   "knife": "baby hazard",
+   "motorcycle": "outdoor zones",
+   "person": "presence, falls, occupancy, zones, baby/elderly, driver",
+   "remote": "household",
+   "scissors": "baby hazard",
+   "suitcase": "security",
+   "teddy bear": "baby crib context",
+   "toilet": "elderly bathroom context",
+   "truck": "outdoor zones",
+   "tv": "household context",
+   "wine glass": "driver drinking"
+  },
+  "rule": "identity: SensorDyme classes are the COCO-80 names the detector emits"
+ },
+ "files": {
+  "bytes": 848586134,
+  "count": 5003,
+  "list": "manifests/coco2017-val.files.jsonl",
+  "list_sha256": "ad5bb3837578c64cd55897c30976e85d6350f2a3d3bb90fd9cde1634174b2460"
+ },
+ "licence": {
+  "annotations": "CC BY 4.0 (COCO Consortium)",
+  "class": "commercial_training (commercial_safe subset only); evaluation_only for NoDerivs",
+  "commercial_use": "subset",
+  "images_per_licence": {
+   "1:Attribution-NonCommercial-ShareAlike License": 1431,
+   "2:Attribution-NonCommercial License": 630,
+   "3:Attribution-NonCommercial-NoDerivs License": 1414,
+   "4:Attribution License": 857,
+   "5:Attribution-ShareAlike License": 417,
+   "6:Attribution-NoDerivs License": 246,
+   "7:No known copyright restrictions": 5
+  },
+  "media": "per-image Flickr licence (see table)",
+  "per_item_field": "licence_id",
+  "table": {
+   "1": {
+    "class": "non_commercial",
+    "name": "Attribution-NonCommercial-ShareAlike License",
+    "url": "http://creativecommons.org/licenses/by-nc-sa/2.0/"
+   },
+   "2": {
+    "class": "non_commercial",
+    "name": "Attribution-NonCommercial License",
+    "url": "http://creativecommons.org/licenses/by-nc/2.0/"
+   },
+   "3": {
+    "class": "non_commercial",
+    "name": "Attribution-NonCommercial-NoDerivs License",
+    "url": "http://creativecommons.org/licenses/by-nc-nd/2.0/"
+   },
+   "4": {
+    "class": "commercial",
+    "name": "Attribution License",
+    "url": "http://creativecommons.org/licenses/by/2.0/"
+   },
+   "5": {
+    "class": "commercial",
+    "name": "Attribution-ShareAlike License",
+    "url": "http://creativecommons.org/licenses/by-sa/2.0/"
+   },
+   "6": {
+    "class": "commercial_eval_only",
+    "name": "Attribution-NoDerivs License",
+    "url": "http://creativecommons.org/licenses/by-nd/2.0/"
+   },
+   "7": {
+    "class": "commercial",
+    "name": "No known copyright restrictions",
+    "url": "http://flickr.com/commons/usage/"
+   },
+   "8": {
+    "class": "commercial",
+    "name": "United States Government Work",
+    "url": "http://www.usa.gov/copyright.shtml"
+   }
+  },
+  "terms_url": "https://cocodataset.org/#termsofuse"
+ },
+ "name": "coco2017",
+ "notes": "YOLO conversion of the commercial-safe subset: {'boxes': 9311, 'images': 1279, 'dropped_crowd': 108}. Transport was HTTP (the host has no valid TLS cert); integrity rests on the published sha1 + zip CRCs.",
+ "retrieved_at": "2026-12-11",
+ "schema": "sensordyme.dataset/1",
+ "sources": [
+  {
+   "bytes": 252907541,
+   "file": "annotations_trainval2017.zip",
+   "sha1_published": "8551ee4bb5860311e79dace7e79cb91e432e78b3",
+   "sha1_source": "https://raw.githubusercontent.com/dmlc/gluon-cv/master/scripts/datasets/mscoco.py",
+   "sha256": "113a836d90195ee1f884e704da6304dfaaecff1f023f49b6ca93c4aaae470268",
+   "url": "http://images.cocodataset.org/annotations/annotations_trainval2017.zip",
+   "verified": [
+    "sha1",
+    "zip-crc"
+   ]
+  },
+  {
+   "bytes": 815585330,
+   "file": "val2017.zip",
+   "sha1_published": "4950dc9d00dbe1c933ee0170f5797584351d2a41",
+   "sha1_source": "https://raw.githubusercontent.com/dmlc/gluon-cv/master/scripts/datasets/mscoco.py",
+   "sha256": "4f7e2ccb2866ec5041993c9cf2a952bbed69647b115d0f74da7ce8f4bef82f05",
+   "url": "http://images.cocodataset.org/zips/val2017.zip",
+   "verified": [
+    "sha1",
+    "zip-crc"
+   ]
+  }
+ ],
+ "splits": {
+  "official": "val2017 (the COCO validation split; never used for training by the base model)",
+  "sensordyme_use": "evaluation; holdout frozen by dataops.splits (see holdout lock)"
+ },
+ "subsets": {
+  "commercial_eval_only": {
+   "count": 246,
+   "ids_sha256": "7d9a13f8dc17b02e2ea718d3ddd5f56bd7283ecf12c7b70977a9c285d13a54e8",
+   "rule": "NoDerivs: measure on, never train on"
+  },
+  "commercial_safe": {
+   "count": 1279,
+   "ids_sha256": "c2420bb741bad4297fc648e693bd168c85ac16021e4f2649f6dcbdae8210fb60",
+   "list": "processed/coco2017/val/commercial_safe_image_ids.txt",
+   "rule": "licence class 'commercial' (Attribution, ShareAlike, no known copyright, US Gov work)"
+  },
+  "commercial_safe_with_keypoints": 605,
+  "commercial_safe_with_person": 696,
+  "non_commercial": {
+   "count": 3475,
+   "ids_sha256": "4a1f1efbe84d4ac2c2a8651edb15da10e2d1e96ec8b37df4d08881a5644ae3e4",
+   "rule": "excluded from every product use"
+  }
+ },
+ "version": "val"
+}

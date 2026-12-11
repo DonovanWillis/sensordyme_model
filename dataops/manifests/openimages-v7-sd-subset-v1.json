@@ -1,0 +1,258 @@
+{
+ "annotation_format": "COCO json (instances_coco.json; iscrowd=1 for group-of) + YOLO txt; original OI CSVs in raw/openimages-v7/meta",
+ "attribution": "Open Images V7 (Kuznetsova et al. 2020; Benenson & Ferrari 2022), annotations (c) Google LLC CC BY 4.0. Each image: '<title>' by <author> (<landing_url>), CC BY 2.0 -- see processed/openimages-v7/sd-subset-v1/attribution.csv.",
+ "class_mapping": {
+  "coco_category_ids": {
+   "backpack": 1,
+   "bed": 2,
+   "bottle": 3,
+   "cat": 4,
+   "cell phone": 5,
+   "chair": 6,
+   "couch": 7,
+   "cup": 8,
+   "dining table": 9,
+   "dog": 10,
+   "extra:door": 11,
+   "extra:stairs": 12,
+   "extra:window": 13,
+   "handbag": 14,
+   "knife": 15,
+   "person": 16,
+   "remote": 17,
+   "scissors": 18,
+   "suitcase": 19,
+   "teddy bear": 20,
+   "toilet": 21,
+   "tv": 22,
+   "wine glass": 23
+  },
+  "note": "extra:* classes are not in the shipped COCO-80 detector",
+  "oi_display_name_to_sd": {
+   "Baby": null,
+   "Backpack": "backpack",
+   "Bed": "bed",
+   "Bottle": "bottle",
+   "Boy": "person",
+   "Cat": "cat",
+   "Chair": "chair",
+   "Coffee cup": "cup",
+   "Coffee table": null,
+   "Couch": "couch",
+   "Cup": "cup",
+   "Dog": "dog",
+   "Door": "extra:door",
+   "Girl": "person",
+   "Handbag": "handbag",
+   "Human body": null,
+   "Kitchen & dining room table": "dining table",
+   "Kitchen knife": "knife",
+   "Knife": "knife",
+   "Man": "person",
+   "Mobile phone": "cell phone",
+   "Mug": "cup",
+   "Person": "person",
+   "Remote control": "remote",
+   "Scissors": "scissors",
+   "Sofa bed": "couch",
+   "Stairs": "extra:stairs",
+   "Studio couch": "couch",
+   "Suitcase": "suitcase",
+   "Table": "dining table",
+   "Teddy bear": "teddy bear",
+   "Television": "tv",
+   "Toilet": "toilet",
+   "Window": "extra:window",
+   "Wine glass": "wine glass",
+   "Woman": "person"
+  }
+ },
+ "files": {
+  "bytes": 3255462059,
+  "count": 10358,
+  "list": "manifests/openimages-v7-sd-subset-v1.files.jsonl",
+  "list_sha256": "e72e2342f38ad033c45d0f8ca4ee42e3cfc3c7baff8428927a9ab9d7d85f3057"
+ },
+ "licence": {
+  "annotations": "CC BY 4.0 (Google LLC)",
+  "class": "commercial_training",
+  "commercial_use": "yes",
+  "media": "CC BY 2.0 per image (filtered on each image's License field)",
+  "per_item_field": "licence + author + original_url in the file list; attribution.csv",
+  "terms_url": "https://storage.googleapis.com/openimages/web/factsfigures_v7.html",
+  "warranty": "Google gives no warranty on image licences; identifiable people are personal data: internal use only, never redistributed, no faces published"
+ },
+ "name": "openimages-v7",
+ "notes": "10350 images; box counts {'boxes:backpack': 125, 'boxes:bed': 493, 'boxes:bottle': 1941, 'boxes:cat': 1345, 'boxes:cell phone': 601, 'boxes:chair': 3170, 'boxes:couch': 646, 'boxes:cup': 1064, 'boxes:dining table': 2559, 'boxes:dog': 1452, 'boxes:extra:door': 1066, 'boxes:extra:stairs': 196, 'boxes:extra:window': 8164, 'boxes:handbag': 309, 'boxes:knife': 423, 'boxes:person': 8964, 'boxes:remote': 38, 'boxes:scissors': 7, 'boxes:suitcase': 119, 'boxes:teddy bear': 154, 'boxes:toilet': 99, 'boxes:tv': 187, 'boxes:wine glass': 571}",
+ "retrieved_at": "2026-12-11",
+ "schema": "sensordyme.dataset/1",
+ "sources": [
+  {
+   "bytes": 12064,
+   "file": "class-descriptions-boxable.csv",
+   "md5_published": "c5e7cb6b85d0539b2105db2d1974681f",
+   "sha256": "1839e0e7e84130ae281f7f67413768601b031581c0c42e7fc17527b8e2a99aa9",
+   "url": "https://storage.googleapis.com/openimages/v7/oidv7-class-descriptions-boxable.csv",
+   "verified": [
+    "md5 (x-goog-hash)"
+   ]
+  },
+  {
+   "bytes": 86291,
+   "file": "hierarchy.json",
+   "md5_published": "3fa04df9ea43b1274aaa9d06e1b38900",
+   "sha256": "a28f06e83c8378c4285d92d768ceda7568a48cac3c02994b6c346df804e7d612",
+   "url": "https://storage.googleapis.com/openimages/2018_04/bbox_labels_600_hierarchy.json",
+   "verified": [
+    "md5 (x-goog-hash)"
+   ]
+  },
+  {
+   "bytes": 25105048,
+   "file": "validation-bbox.csv",
+   "md5_published": "c5e8200df129ea6867e913e8b21fcab9",
+   "sha256": "d8bbd59410af14835d7733165a7bb8a3f0213981b22dd5077b0b9f7878991ff2",
+   "url": "https://storage.googleapis.com/openimages/v5/validation-annotations-bbox.csv",
+   "verified": [
+    "md5 (x-goog-hash)"
+   ]
+  },
+  {
+   "bytes": 28392297,
+   "file": "validation-labels.csv",
+   "md5_published": "8720e72fb87b89ac4bad277e076bd1ec",
+   "sha256": "92ddbdfceb3626e044df5e89100b24f6c22a79c1888a4bddd00a6f231d86d56a",
+   "url": "https://storage.googleapis.com/openimages/v7/oidv7-val-annotations-human-imagelabels.csv",
+   "verified": [
+    "md5 (x-goog-hash)"
+   ]
+  },
+  {
+   "bytes": 15245485,
+   "file": "validation-images.csv",
+   "md5_published": "643a54e43b0bab8acce8817b4a569780",
+   "sha256": "ed93a0e121fe345effdfc7359b848dbc64a1ff6778c8c73563157cb500b33a17",
+   "url": "https://storage.googleapis.com/openimages/2018_04/validation/validation-images-with-rotation.csv",
+   "verified": [
+    "md5 (x-goog-hash)"
+   ]
+  },
+  {
+   "bytes": 77484237,
+   "file": "test-bbox.csv",
+   "md5_published": "1cc058a7003b4e73d47642276e9b123b",
+   "sha256": "fe22e579b9453875601576859d14ef3304058165de139c66b725e599202bd7b1",
+   "url": "https://storage.googleapis.com/openimages/v5/test-annotations-bbox.csv",
+   "verified": [
+    "md5 (x-goog-hash)"
+   ]
+  },
+  {
+   "bytes": 93606939,
+   "file": "test-labels.csv",
+   "md5_published": "8a711a152098b98d1d9e7687646325a1",
+   "sha256": "917d3ca8c0a2e09d652fb3148e9264df6117bfcaccf425a60a29b23269487953",
+   "url": "https://storage.googleapis.com/openimages/v7/oidv7-test-annotations-human-imagelabels.csv",
+   "verified": [
+    "md5 (x-goog-hash)"
+   ]
+  },
+  {
+   "bytes": 45227339,
+   "file": "test-images.csv",
+   "md5_published": "d832feb775b3cb78077bf8ae350adce5",
+   "sha256": "de55c6b8cbda32a79f4a20f28572d54e9c49d527a4006725675764074a51a36d",
+   "url": "https://storage.googleapis.com/openimages/2018_04/test/test-images-with-rotation.csv",
+   "verified": [
+    "md5 (x-goog-hash)"
+   ]
+  },
+  {
+   "file": "images/<subset>/<ImageID>.jpg",
+   "sha256": "per file in the file list",
+   "url": "https://open-images-dataset.s3.amazonaws.com/<subset>/<ImageID>.jpg",
+   "verified": [
+    "md5 == S3 ETag per image",
+    "decodes (PIL)"
+   ]
+  }
+ ],
+ "splits": {
+  "official": "OI 'validation' and 'test' subsets (both human-verified, exhaustive per verified class); oi_subset is recorded per image",
+  "sensordyme_use": "evaluation and fine-tuning candidates; group splits + holdout via dataops.splits"
+ },
+ "subsets": {
+  "selection": {
+   "by_subset": {
+    "test": 5185,
+    "validation": 5165
+   },
+   "caps": {
+    "per_class": 1200,
+    "person": 3000
+   },
+   "seed": 0,
+   "selected": 10350,
+   "stats": {
+    "class_absent_in_v7:Baby": 1,
+    "class_absent_in_v7:Cup": 1,
+    "eligible:backpack": 97,
+    "eligible:bed": 404,
+    "eligible:bottle": 815,
+    "eligible:cat": 1341,
+    "eligible:cell phone": 456,
+    "eligible:chair": 1253,
+    "eligible:couch": 342,
+    "eligible:cup": 664,
+    "eligible:dining table": 2358,
+    "eligible:dog": 6384,
+    "eligible:extra:door": 743,
+    "eligible:extra:stairs": 165,
+    "eligible:extra:window": 3693,
+    "eligible:handbag": 259,
+    "eligible:knife": 226,
+    "eligible:person": 44750,
+    "eligible:remote": 25,
+    "eligible:scissors": 7,
+    "eligible:suitcase": 78,
+    "eligible:teddy bear": 102,
+    "eligible:toilet": 86,
+    "eligible:tv": 172,
+    "eligible:wine glass": 351,
+    "excluded_rotation_test": 1510,
+    "excluded_rotation_validation": 476,
+    "images_test": 125436,
+    "images_validation": 41620,
+    "selected_with:backpack": 97,
+    "selected_with:bed": 404,
+    "selected_with:bottle": 815,
+    "selected_with:cat": 1200,
+    "selected_with:cell phone": 456,
+    "selected_with:chair": 1200,
+    "selected_with:couch": 342,
+    "selected_with:cup": 664,
+    "selected_with:dining table": 1200,
+    "selected_with:dog": 1200,
+    "selected_with:extra:door": 743,
+    "selected_with:extra:stairs": 165,
+    "selected_with:extra:window": 1200,
+    "selected_with:handbag": 259,
+    "selected_with:knife": 226,
+    "selected_with:person": 3000,
+    "selected_with:remote": 25,
+    "selected_with:scissors": 7,
+    "selected_with:suitcase": 78,
+    "selected_with:teddy bear": 102,
+    "selected_with:toilet": 86,
+    "selected_with:tv": 172,
+    "selected_with:wine glass": 351
+   }
+  },
+  "yolo": {
+   "boxes": 31714,
+   "dropped_crowd": 1979,
+   "images": 10350
+  }
+ },
+ "version": "sd-subset-v1"
+}
