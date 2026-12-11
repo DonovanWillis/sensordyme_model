@@ -2916,6 +2916,8 @@ def delete_account(body: DeleteAccountBody, request: Request, payload: dict = De
     and the user row are deleted; each device is released (owner cleared, the
     owner's configuration cleared, its name reset, camera-only explicitly OFF)
     so it can be claimed again and never carries the old owner's settings.
+    Every phone it trusts locally is revoked (relayed on its next uplink) and
+    the account's phone names and keys are cleared from local_clients.
     Every session ends: `current_token` refuses a token whose user row is gone.
 
     NOT done (stated, not hidden): the device's own copies -- data/events.csv,
@@ -2933,7 +2935,8 @@ def delete_account(body: DeleteAccountBody, request: Request, payload: dict = De
         if user is None or not hmac.compare_digest(_hash_pw(body.password, user["salt"]), user["pw_hash"]):
             LOGIN_FAILURE_LIMITER.record(str(payload.get("email") or uid))
             raise CodedError(403, "wrong_password", "the password is not correct")
-        devices = [r["id"] for r in conn.execute("SELECT id FROM devices WHERE owner_id = ?", (uid,))]
+        owned = conn.execute("SELECT id, local_identity FROM devices WHERE owner_id = ?", (uid,)).fetchall()
+        devices = [r["id"] for r in owned]
         events = 0
         columns = {r["name"] for r in conn.execute("PRAGMA table_info(devices)")}
         cleared = ", ".join(f"{c} = NULL" for c in _OWNER_DEVICE_COLUMNS if c in columns)
@@ -2945,6 +2948,11 @@ def delete_account(body: DeleteAccountBody, request: Request, payload: dict = De
                 (json.dumps({"camera_only": False, "id": secrets.token_hex(6), "requested_at": time.time()}),
                  device_id),
             )
+        for row in owned:
+            # The deleted account's phones lose local access to the released
+            # camera (relayed as a signed revoke on the device's next uplink),
+            # and their names and keys leave the database with the account.
+            _revoke_reported_local_clients(conn, row["id"], row["local_identity"])
         orders = conn.execute("DELETE FROM orders WHERE user_id = ?", (uid,)).rowcount
         conn.execute("DELETE FROM users WHERE id = ?", (uid,))
         jti = payload.get("jti")
@@ -3090,9 +3098,17 @@ def _local_identity(raw: Optional[str]) -> Optional[dict]:
 
 
 def _revoke_reported_local_clients(conn: sqlite3.Connection, device_id: int, raw_identity: Optional[str]) -> None:
+    """Revoke every phone the device trusts or was asked to, for a device changing hands.
+
+    The rows keep only what the relay needs (device, client id, 'revoked'): the
+    previous owner's phone names and public keys are cleared, so the next owner's
+    `GET .../local-clients` (which lists rows with a public key) never shows them.
+    Re-registering a key restores it (the upsert in add_local_client).
+    """
     identity = _local_identity(raw_identity) or {}
     now = time.time()
-    conn.execute("UPDATE local_clients SET state = 'revoked', updated_at = ? WHERE device_id = ?", (now, device_id))
+    conn.execute("UPDATE local_clients SET state = 'revoked', public_key = '', name = '', owner_id = NULL,"
+                 " updated_at = ? WHERE device_id = ?", (now, device_id))
     for client_id in identity.get("clients") or []:
         if isinstance(client_id, str) and _LOCAL_CLIENT_ID.match(client_id):
             conn.execute(
