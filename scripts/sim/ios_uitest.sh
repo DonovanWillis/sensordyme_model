@@ -57,7 +57,9 @@ need_space 1843 "this run"
 # SensorDyme backend already runs there); the build is then pointed at it via
 # SENSORDYME_API_BASE_URL, so nothing on 8787 is touched.
 APP_PORT="${UITEST_APP_PORT:-8787}"
-for port in "$APP_PORT" 8790 8797 8899; do
+# 8798: the second backend (POST /backend-b/start); 8791: the virtual Bluetooth peripheral
+# (POST /fresh?ble=1); 8900: the device's local API after POST /device/ip-change.
+for port in "$APP_PORT" 8790 8797 8899 8798 8791 8900; do
   if lsof -nP -iTCP:$port -sTCP:LISTEN >/dev/null 2>&1; then echo "port $port is in use"; exit 3; fi
 done
 
@@ -184,6 +186,8 @@ need_space 1843 "the test run"
 set +e
 TEST_RUNNER_ORYN_UITEST_SHOTS="$OUT/shots" TEST_RUNNER_ORYN_UITEST_ARGS="${ORYN_UITEST_ARGS:-}" \
 TEST_RUNNER_ORYN_UITEST_REQUIRE_STACK=1 \
+TEST_RUNNER_ORYN_UITEST_CONTRACT_DONE="${ORYN_UITEST_CONTRACT_DONE:-}" \
+TEST_RUNNER_ORYN_UITEST_DEFECTS_FIXED="${ORYN_UITEST_DEFECTS_FIXED:-}" \
   xcodebuild test-without-building -xctestrun "$RUNFILE" "${DEST[@]}" -parallel-testing-enabled NO \
   -collect-test-diagnostics never -resultBundlePath "$OUT/result.xcresult" ${ONLY[@]+"${ONLY[@]}"} \
   > "$OUT/xcodebuild.log" 2>&1
@@ -205,6 +209,12 @@ for m in re.finditer(r"/([\w]+\.swift):(\d+): error: -\[\S+ (test\w+)\] : (.*)",
 for name, msg in re.findall(r"error: -\[\S+ (test\w+)\] : (.*)", log):
     fails.setdefault(name, msg.strip()[:160])
 skips = dict(re.findall(r"-\[\S+ (test\w+)\] : Test skipped - (.*)", log))
+# XCTExpectFailure (Stack.expectingBackendBindingDefect / expectingContractGap): a
+# known defect or an unimplemented contract step, reported as XFAIL with its
+# reason -- never counted as a plain pass.
+xfails = {}
+for m in re.finditer(r"Expected failure in -\[\S+ (test\w+)\]:.*?Reason: \(((?:KNOWN DEFECT|NOT YET IMPLEMENTED)[^\n]*)", log):
+    xfails.setdefault(m.group(1), m.group(2).strip()[:160])
 # Every test the sources define (or the -only-testing ones) must have reported.
 # (class, test) for every test the sources define; with -only-testing, the ones
 # it names (a class names all of its tests).
@@ -246,14 +256,18 @@ lines = [f"Commit {commit}; order {order}; one xcodebuild invocation; no test re
          "| # | Test | Result | Seconds | First failure / skip reason |", "|---|---|---|---|---|"]
 for i, (name, result, secs) in enumerate(rows, 1):
     why = fails.get(name, "") if result == "failed" else skips.get(name, "") if result == "skipped" else ""
-    lines.append(f"| {i} | {name} | {result.upper()} | {float(secs):.0f} | {why} |")
+    shown = result.upper()
+    if result == "passed" and name in xfails:
+        shown, why = "XFAIL (expected failure)", xfails[name]
+    lines.append(f"| {i} | {name} | {shown} | {float(secs):.0f} | {why} |")
 for name in missing:
     lines.append(f"| - | {name} | MISSING (never reported) | | |")
 passed = sum(r == "passed" for _, r, _ in rows)
 failed = sum(r == "failed" for _, r, _ in rows)
 skipped = sum(r == "skipped" for _, r, _ in rows)
 total = sum(float(s) for _, _, s in rows)
-summary = ("\n".join(lines) + f"\n\n{passed}/{len(expected)} passed, {failed} failed, {skipped} skipped, "
+xfailed = sum(r == "passed" and n in xfails for n, r, _ in rows)
+summary = ("\n".join(lines) + f"\n\n{passed}/{len(expected)} passed ({xfailed} of them expected failures), {failed} failed, {skipped} skipped, "
            f"{len(missing)} missing; {total / 60:.1f} min of tests\n")
 if retries:
     summary += ("\nAccessibility-audit instrument retries (XCTest's audit did not finish; run again on a "

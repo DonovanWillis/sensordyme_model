@@ -20,6 +20,10 @@ final class OrynJourneysUITests: XCTestCase {
 
     /// Journeys that start with the device NOT on the account.
     private static let startUnclaimed: Set<String> = ["test03_Discovery"]
+    /// Journeys whose device starts unpaired, on (simulated) Bluetooth only.
+    private static let bluetoothPairing: Set<String> = ["test33_BluetoothPairingToBackend",
+                                                        "test34_AutomaticClaimNoCode",
+                                                        "test37_InterruptedPairingRetry"]
     /// Journeys whose device also serves its local API (M12), with a token.
     private static let localDashboard: Set<String> = ["test29_OfflineLocalCamera", "test30_PresentationMode",
                                                       "test31_LocalPresentation", "test32_BackendDownCustomerJourney"]
@@ -33,8 +37,10 @@ final class OrynJourneysUITests: XCTestCase {
         app = XCUIApplication()
         try Stack.requireController()
         let name = Stack.testName(self)
-        try Stack.fresh(for: self, claimed: !Self.startUnclaimed.contains(name),
-                        dashboard: Self.localDashboard.contains(name), scenario: Self.scenarios[name] ?? "attentive")
+        let pairing = Self.bluetoothPairing.contains(name)
+        try Stack.fresh(for: self, claimed: !Self.startUnclaimed.contains(name) && !pairing,
+                        dashboard: Self.localDashboard.contains(name), scenario: Self.scenarios[name] ?? "attentive",
+                        ble: pairing)
     }
 
     /// Set by `record(_:)`. `testRun.hasSucceeded` is not final during tearDown, so it
@@ -189,12 +195,16 @@ final class OrynJourneysUITests: XCTestCase {
         let security = reveal(app.buttons["preset.row.security_monitoring"])
         waitFor(security, value: "Not available on this device", timeout: 30)
         // The row opens the details (one activation path); Activate is what is off.
-        security.tap()
+        // A finger's press, not tap(): the M14 lost-tap class (see `fingerTap`).
+        // In the full run of 2026-12-10 this tap was synthesized ("Synthesize
+        // event" in the log) and the row never opened; alone, on an idle Mac, it
+        // passed -- the load-dependent touch-down/up split `fingerTap` explains.
+        fingerTap(security)
         let activate = app.buttons["preset.activate"]
         XCTAssertTrue(activate.waitForExistence(timeout: 10), "the details open")
         XCTAssertFalse(activate.isEnabled, "a preset the role forbids can't be activated")
         shot("09_preset_rejected")
-        app.navigationBars.buttons["Done"].firstMatch.tap()
+        fingerTap(app.navigationBars.buttons["Done"].firstMatch)
         XCTAssertEqual(app.buttons["preset.row.driver_safety"].value as? String, "Active", "the mode is unchanged")
     }
 
@@ -363,7 +373,7 @@ final class OrynJourneysUITests: XCTestCase {
         let banner = element("banner.message")
         waitFor(banner, labelContains: "couldn't read its reply", timeout: 45)
         XCTAssertFalse(banner.label.contains("correct format"), "no raw decoder text: \(banner.label)")
-        XCTAssertFalse(banner.label.contains("Can't reach the server"),
+        XCTAssertFalse(banner.label.contains("Can't reach"),
                        "the server answered: the headline must not say it is unreachable: \(banner.label)")
         XCTAssertTrue(card.exists, "the last good list stays on screen")
         waitFor(card, labelContains: "Unknown", timeout: 15)  // not a stale "Online"
@@ -375,6 +385,10 @@ final class OrynJourneysUITests: XCTestCase {
     }
 
     func test20_ErrorMessaging() throws {
+        try journey20_ErrorMessaging()
+    }
+
+    private func journey20_ErrorMessaging() throws {
         launch(signedIn: false)
         signIn(password: "not-the-password")
         let error = element("auth.error")
@@ -386,14 +400,24 @@ final class OrynJourneysUITests: XCTestCase {
         defer { Stack.post("/mode?m=pass") }
         launch()
         let banner = element("banner.message")
-        waitFor(banner, labelContains: "Can't reach the server", timeout: 60)
-        XCTAssertTrue(banner.label.contains("Settings") || banner.label.contains("backend"),
-                      "the message says what to check: \(banner.label)")
+        waitFor(banner, labelContains: "Can't reach", timeout: 60)
+        XCTAssertTrue(banner.label.contains("server") || banner.label.contains("backend"),
+                      "the message says what is unreachable: \(banner.label)")
+        XCTAssertFalse(banner.label.contains("Manual server address"),
+                       "no error points at a manual address (contract §6.5): \(banner.label)")
         shot("20b_server_down")
+        let mark = Stack.proxyRequests(since: 0).next
         Stack.post("/mode?m=pass")
         app.buttons["banner.retry"].tap()
         waitForAbsence(banner, timeout: 45)
         XCTAssertTrue(app.buttons["device.card"].waitForExistence(timeout: 30))
+        // The recovery came from the stack's backend, by id: an app that adopted
+        // another backend while this one was down sends nothing here (2026-12-10).
+        let after = Stack.proxyRequests(since: mark).requests
+        let stackID = Stack.state()["backend_id"] as? String ?? "?"
+        XCTAssertFalse(after.isEmpty, "the app's requests after Retry reached the stack's backend")
+        XCTAssertTrue(after.allSatisfy { ($0["backend_id"] as? String) == stackID },
+                      "every request after Retry was answered by \(stackID): \(after)")
         shot("20c_server_back")
     }
 
@@ -418,9 +442,22 @@ final class OrynJourneysUITests: XCTestCase {
                        "nothing on the card claims production validation")
         shot("23a_card_details")
 
-        let activate = reveal(app.buttons["preset.activate"])
-        activate.tap()  // "Save settings": the running preset, re-applied with its settings
-        let confirmed = element("preset.outcome.confirmed")
+        // The running mode with unchanged settings is not re-sent: since e952852
+        // ("sends only changed settings") the button reads "Running on <device>"
+        // and is disabled. A changed setting makes it "Save settings", and the
+        // confirmation must still come from the DEVICE's report, not the tap.
+        let activate = app.buttons["preset.activate"]
+        XCTAssertTrue(activate.waitForExistence(timeout: 10))
+        XCTAssertFalse(activate.isEnabled, "nothing to send while the settings are unchanged: \(activate.label)")
+        let setting = reveal(app.sliders["Phone-use time before alert"])
+        // Stricter (shorter) than the default: the device refuses a phone-use time
+        // above its safety floor (2.0 s) -- see docs/E2E_PAIRING_MATRIX.md, defect D3.
+        setting.adjust(toNormalizedSliderPosition: 0.15)
+        waitFor(activate, label: "Save settings", timeout: 10)
+        fingerTap(reveal(activate))
+        // A Label's icon and text share the identifier; the icon speaks "Selected".
+        let confirmed = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier == %@ AND label CONTAINS %@", "preset.outcome.confirmed", "running")).firstMatch
         XCTAssertTrue(confirmed.waitForExistence(timeout: 60), "the DEVICE confirms, not the tap")
         XCTAssertTrue(confirmed.label.contains("monitoring"), confirmed.label)
         shot("23b_activated")
@@ -457,11 +494,15 @@ final class OrynJourneysUITests: XCTestCase {
         waitFor(toggle, value: "1", timeout: 60)  // the device reports the node running
         let node = element("node.people_counter")
         XCTAssertTrue(node.waitForExistence(timeout: 30), "the node is listed as running")
-        // As the device reports it (M8: "Not yet validated · simulated tests";
-        // M7 builds said "Experimental"), and never claimed as verified.
-        XCTAssertTrue(node.label.contains("Experimental") || node.label.contains("Not yet validated"),
+        // As the device reports it, on the one evidence ladder the app uses
+        // since e952852 (EvidenceRung.label, CapabilityTier.swift: "Simulated
+        // tests" for the virtual device's synthetic tier; M8 said "Not yet
+        // validated · simulated tests", M7 "Experimental"), and never claimed
+        // as verified or production-validated.
+        XCTAssertTrue(node.label.contains("Simulated tests"),
                       "the node says how far it is validated: \(node.label)")
         XCTAssertFalse(node.label.contains("Verified"), node.label)
+        XCTAssertFalse(node.label.contains("Validated for production"), node.label)
         XCTAssertTrue(element("node.driver_safety").exists, "Driver Safety keeps running beside it")
         waitFor(monitoring, label: "All clear", timeout: 30)
         shot("24a_companion_on")
@@ -481,7 +522,15 @@ final class OrynJourneysUITests: XCTestCase {
         waitFor(monitoring, label: "Degraded", timeout: 120)
         let impaired = element("perception.degraded")
         XCTAssertTrue(impaired.waitForExistence(timeout: 30), "the failed component is named under the status")
-        XCTAssertTrue(impaired.label.contains("Object detection"), impaired.label)
+        // The Label's icon and its text are separate accessibility elements that
+        // both carry the identifier; the first match was the icon ("Warning",
+        // exclamationmark.triangle's spoken name). The text names the component.
+        let named = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier == %@ AND label CONTAINS %@", "perception.degraded", "Object detection")).firstMatch
+        if !named.waitForExistence(timeout: 30) {
+            Stack.saveText(app.debugDescription, name: "25_perception_tree", test: self)
+        }
+        XCTAssertTrue(named.exists, "the failed component is named in the device's words: \(impaired.label)")
         shot("25a_component_failed")
         waitFor(monitoring, label: "All clear", timeout: 180)
         waitForAbsence(impaired, timeout: 30)
@@ -544,7 +593,7 @@ final class OrynJourneysUITests: XCTestCase {
             for raw in ["<", "{", "request failed", "correct format"] {
                 XCTAssertFalse(banner.label.contains(raw), "\(fault.mode): no raw reply text: \(banner.label)")
             }
-            XCTAssertFalse(banner.label.contains("Can't reach the server"),
+            XCTAssertFalse(banner.label.contains("Can't reach"),
                            "\(fault.mode): the server answered; the headline must not say otherwise: \(banner.label)")
             waitFor(card, labelContains: "Unknown", timeout: 15)
             shot(fault.shot)
@@ -637,6 +686,219 @@ final class OrynJourneysUITests: XCTestCase {
         shot("28d_recovered")
     }
 
+    // MARK: Pairing -> backend binding -> automatic claim (docs/E2E_PAIRING_MATRIX.md)
+    //
+    // The device is the in-app SIMULATED Bluetooth peripheral (sim.ble_peripheral,
+    // the device's real provisioning and proof-of-possession code; the app speaks
+    // to it with -orynSimulatedBLE, BLESimulatedTransport.swift), which starts the
+    // virtual device runtime against backend A once it has joined "Wi-Fi". Not a
+    // radio test. A step the product does not do yet goes inside
+    // Stack.expectingContractGap / expectingKnownDefect (an expected failure with
+    // the reason, never a skip); none is marked today.
+
+    /// Scenarios 1-7, 9-11 with today's product: a fresh account with no device
+    /// finds the unpaired device over Bluetooth, proves the setup code, gives it
+    /// Wi-Fi; the device joins and reports to the stack's backend; the claim is
+    /// the typed code (the legacy path the contract keeps for devices without
+    /// attest); the device is listed and every app request was answered by
+    /// backend A, by id.
+    func test33_BluetoothPairingToBackend() throws {
+        let mark = Stack.proxyRequests(since: 0).next
+        try pairOverBluetooth()
+        claimIfAsked(shotName: "33a_claim_step")
+        finishSetup()
+        let card = app.buttons["device.card"]
+        XCTAssertTrue(card.waitForExistence(timeout: 30), "the paired device is listed")
+        waitFor(card, labelContains: "Online", timeout: 90)
+        XCTAssertTrue(Stack.state()["device_id"] is Int, "claimed on the stack's backend")
+        assertOnlyStackBackend(since: mark)
+        shot("33b_listed")
+    }
+
+    /// Scenarios 8 and 25 (contract §4.2, §5, §6.2): after Wi-Fi, the device
+    /// vouches for the phone (BLE `attest`) and the app claims it with
+    /// /v1/claims/attested -- the user is never asked for a claim code or any
+    /// backend token or URL.
+    func test34_AutomaticClaimNoCode() throws {
+        try pairOverBluetooth()
+        let code = app.textFields["setup.claimCode"], offer = app.buttons["setup.claim.useCode"]
+        let asked = Stack.waitUntil(timeout: 60) { code.exists || offer.exists }
+        XCTAssertFalse(asked, "the user is not asked for a claim code")
+        XCTAssertTrue(Stack.waitUntil(timeout: 60) { Stack.state()["device_id"] is Int },
+                      "the device is on the account without any code typed")
+        XCTAssertFalse(label(containing: "token").exists, "nothing asks for a backend token")
+        XCTAssertFalse(label(containing: "Server address").exists, "nothing asks for a backend URL")
+    }
+
+    /// Scenario 16: the backend restarts (same data, id and address). The app
+    /// keeps its session, recovers on its own and shows the device again.
+    func test35_BackendRestart() throws {
+        launch(["-orynOpenDevice"])
+        waitFor(monitoring, label: "All clear", timeout: 90)
+        let mark = Stack.proxyRequests(since: 0).next
+        let restarted = Stack.post("/backend/restart")
+        XCTAssertEqual(restarted["backend_running"] as? Bool, true, "the backend came back: \(restarted)")
+        XCTAssertTrue(Stack.waitUntil(timeout: 60) {
+            Stack.proxyRequests(since: mark).requests.contains {
+                ($0["path"] as? String) == "/v1/devices" && ($0["status"] as? Int) == 200
+            }
+        }, "the app reloaded the devices from the restarted backend")
+        waitFor(monitoring, label: "All clear", timeout: 60)
+        XCTAssertFalse(app.textFields["auth.email"].exists, "a restart is not a sign-out")
+        assertOnlyStackBackend(since: mark)
+        shot("35_after_restart")
+    }
+
+    /// Scenario 20: a second SensorDyme backend (B, its own id, published over
+    /// mDNS, the same email and password) is on the network while the app's
+    /// backend (A) is unreachable. The app says A can't be reached, never moves
+    /// to B, never sends B its token and never signs the user out.
+    func test36_SecondBackendNeverAdopted() throws {
+        let started = Stack.post("/backend-b/start?mdns=1")
+        XCTAssertEqual(started["backend_b_running"] as? Bool, true, "backend B runs: \(started)")
+        launch(["-orynOpenDevice"])
+        waitFor(monitoring, label: "All clear", timeout: 90)
+        Stack.post("/mode?m=down")
+        let banner = element("banner.message")
+        waitFor(banner, labelContains: "reach", timeout: 60)
+        shot("36a_backend_a_down")
+        // Long enough for discovery to find B and for a session check against it.
+        let signedOut = app.textFields["auth.email"].waitForExistence(timeout: 45)
+        XCTAssertFalse(signedOut, "the app never signed out because another backend refused its token")
+        Stack.post("/mode?m=pass")
+        app.buttons["banner.retry"].firstMatch.tap()
+        waitFor(monitoring, label: "All clear", timeout: 60)
+    }
+
+    /// Scenario 24: pairing is interrupted (the device powers off after the
+    /// setup code was proven); the app says so and offers a way back; with the
+    /// device back, a retry pairs it.
+    func test37_InterruptedPairingRetry() throws {
+        try pairOverBluetooth(sendWifi: false)
+        Stack.post("/ble/stop")
+        let failure = element("setup.failure")
+        XCTAssertTrue(failure.waitForExistence(timeout: 60), "a lost device is said, not a spinner")
+        shot("37a_interrupted")
+        Stack.post("/ble/start")
+        let again = app.buttons["setup.recover.searchAgain"]
+        XCTAssertTrue(again.waitForExistence(timeout: 10), "the way back is offered: \(failure.label)")
+        fingerTap(again)
+        try pairOverBluetooth(relaunch: false)
+        claimIfAsked(shotName: "37b_claim_step")
+        finishSetup()
+        XCTAssertTrue(app.buttons["device.card"].waitForExistence(timeout: 30), "paired after the retry")
+        shot("37b_paired_after_retry")
+    }
+
+    /// Scenarios 13-14: the app is closed and opened again with nothing on the
+    /// command line: the saved session reconnects to the same backend and the
+    /// same device, without a sign-in.
+    func test38_ReopenReconnects() throws {
+        launch()
+        let card = app.buttons["device.card"]
+        XCTAssertTrue(card.waitForExistence(timeout: 30))
+        waitFor(card, labelContains: "Online", timeout: 60)
+        app.terminate()
+        let mark = Stack.proxyRequests(since: 0).next
+        app.launchArguments = ["-orynNoPrompt"] + Stack.extraLaunchArguments
+        app.launch()
+        XCTAssertTrue(card.waitForExistence(timeout: 30), "reopened straight to the device, no sign-in")
+        waitFor(card, labelContains: "Online", timeout: 60)
+        XCTAssertFalse(app.textFields["auth.email"].exists)
+        assertOnlyStackBackend(since: mark)
+        shot("38_reopened")
+    }
+
+    /// Scenario 15: every session the app's OWN backend issued becomes invalid
+    /// (the backend restarts with a new signing secret; revoking the launch
+    /// token alone is not enough: the app refreshes it on launch). A 401 from
+    /// the BOUND backend is the one case that signs the user out, and it says so.
+    func test39_RevokedSessionSignsOut() throws {
+        launch()
+        XCTAssertTrue(app.buttons["device.card"].waitForExistence(timeout: 30))
+        let restarted = Stack.post("/backend/restart?rotate_secret=1")
+        XCTAssertEqual(restarted["backend_running"] as? Bool, true, "the same backend came back: \(restarted)")
+        // The app finds out on its next request (the list refreshes every 10 s).
+        XCTAssertTrue(app.textFields["auth.email"].waitForExistence(timeout: 60), "back at sign-in")
+        XCTAssertTrue(label(containing: "sign in again").exists || label(containing: "Signed out").exists,
+                      "and it says why")
+        shot("39_signed_out")
+    }
+
+    // MARK: Pairing helpers
+
+    /// Launch at Bluetooth setup and pair with the stack's unpaired device: find,
+    /// connect, prove the setup code, and (unless `sendWifi` is false) give it
+    /// "SensorDyme Lab" and wait until the device has reported to backend A.
+    private func pairOverBluetooth(sendWifi: Bool = true, relaunch: Bool = true) throws {
+        let ble = Stack.bleLabel()
+        let code = try XCTUnwrap(ble["setup_code"] as? String, "the unpaired device's label: \(ble)")
+        let port = ble["port"] as? Int ?? 8791
+        if relaunch {
+            launch(["-orynSimulatedBLE", "127.0.0.1:\(port)", "-orynOpenSetup", "bluetooth"])
+        }
+        let connect = app.buttons["setup.connect"]
+        XCTAssertTrue(connect.waitForExistence(timeout: 60), "the unpaired device is found over Bluetooth")
+        shot("pair_found")
+        fingerTap(connect)
+        let field = app.textFields["setup.code"]
+        XCTAssertTrue(field.waitForExistence(timeout: 30), "the setup code is asked for")
+        // On a retry the field still holds the code typed the first time: replace it.
+        let previous = landedCount(field)
+        if previous > 0 {
+            focus(field)
+            app.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: previous))
+        }
+        enter(code, into: field)
+        fingerTap(app.buttons["setup.prove"])
+        let network = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "SensorDyme Lab")).firstMatch
+        XCTAssertTrue(network.waitForExistence(timeout: 30), "proven: the device's Wi-Fi list")
+        guard sendWifi else { return }
+        fingerTap(network)
+        let password = app.secureTextFields["setup.wifi.password"]
+        XCTAssertTrue(password.waitForExistence(timeout: 10))
+        enter("correct-horse-battery", into: password)
+        fingerTap(app.buttons["setup.wifi.send"])
+        XCTAssertTrue(Stack.waitUntil(timeout: 120) { Stack.state()["device_reported"] as? Bool == true },
+                      "the device joined Wi-Fi and reported to the stack's backend")
+    }
+
+    /// The account step after the join, on either app flow: today's typed claim
+    /// code; with contract §6.2, "Enter a claim code instead" first for a device
+    /// that could not vouch -- or nothing at all when it did (automatic claim).
+    private func claimIfAsked(shotName: String) {
+        let code = app.textFields["setup.claimCode"], offer = app.buttons["setup.claim.useCode"]
+        let skip = app.buttons["setup.mode.skip"], done = app.buttons["setup.done"]
+        XCTAssertTrue(Stack.waitUntil(timeout: 120) { code.exists || offer.exists || skip.exists || done.exists },
+                      "after joining: the account step, or the device already on the account")
+        shot(shotName)
+        if offer.exists && !code.exists {
+            fingerTap(offer)
+            XCTAssertTrue(code.waitForExistence(timeout: 10), "the claim-code field after 'Enter a claim code instead'")
+        }
+        guard code.exists else { return }  // claimed automatically (sd-claim-v1)
+        enter(Stack.state()["claim_code"] as? String ?? "", into: code)
+        fingerTap(app.buttons["setup.claim"])
+    }
+
+    /// Past the mode step (whichever the flow shows) to Done, then Done.
+    private func finishSetup() {
+        let skip = app.buttons["setup.mode.skip"], done = app.buttons["setup.done"]
+        XCTAssertTrue(Stack.waitUntil(timeout: 90) { skip.exists || done.exists }, "the claim went through")
+        if skip.exists { fingerTap(skip) }
+        XCTAssertTrue(done.waitForExistence(timeout: 60), "setup finished")
+        fingerTap(done)
+    }
+
+    /// Every app request since `mark` was answered by the stack's backend A, by id.
+    private func assertOnlyStackBackend(since mark: Int, file: StaticString = #filePath, line: UInt = #line) {
+        let stackID = Stack.state()["backend_id"] as? String ?? "?"
+        let seen = Stack.proxyRequests(since: mark).requests
+        XCTAssertFalse(seen.isEmpty, "the app talked to the stack's backend", file: file, line: line)
+        let others = seen.filter { ($0["backend_id"] as? String) != stackID && ($0["status"] as? Int) != 502 }
+        XCTAssertTrue(others.isEmpty, "answered by another backend than \(stackID): \(others)", file: file, line: line)
+    }
+
     // MARK: Helpers
 
     /// Tap a field and wait until it HAS keyboard focus, tapping once more if
@@ -726,6 +988,10 @@ final class OrynJourneysUITests: XCTestCase {
     ///    over the signed local path is confirmed from the camera's own state
     ///    (and the DEVICE records it as `local_app`).
     func test29_OfflineLocalCamera() throws {
+        try journey29_OfflineLocalCamera()
+    }
+
+    private func journey29_OfflineLocalCamera() throws {
         openPairedCameraWithBackendDown(journey: "29")
         waitFor(element("local.monitoring"), labelContains: "protecting", timeout: 30)
         shot("29c_local_live_view")
@@ -834,6 +1100,10 @@ final class OrynJourneysUITests: XCTestCase {
     /// head-turn, and the mode switch -- sent as a signed local command and
     /// selected only once the camera REPORTS Strict (checked on the device).
     func test31_LocalPresentation() throws {
+        try journey31_LocalPresentation()
+    }
+
+    private func journey31_LocalPresentation() throws {
         openPairedCameraWithBackendDown(journey: "31")
 
         // The AI view: the clean picture is the default, and it is not remembered.
@@ -916,6 +1186,10 @@ final class OrynJourneysUITests: XCTestCase {
     /// app says it is not answering, never "protecting" -> it comes back: live
     /// video again -> no event announced or decided twice.
     func test32_BackendDownCustomerJourney() throws {
+        try journey32_BackendDownCustomerJourney()
+    }
+
+    private func journey32_BackendDownCustomerJourney() throws {
         Stack.post("/app/alert-decisions/clear")
         openPairedCameraWithBackendDown(journey: "32", notifications: true)
 

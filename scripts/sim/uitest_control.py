@@ -57,6 +57,35 @@ The UI tests drive scenarios through the control port (127.0.0.1 only):
                                       sim.virtual_device: the link stays live, the monitoring evidence
                                       goes stale after the backend's 30 s), or let samples flow again.
                                       Answers once the device has acknowledged it in device.log.
+    --- Pairing -> backend binding (docs/PAIRING_BACKEND_BINDING.md, docs/E2E_PAIRING_MATRIX.md) ---
+    Every stack backend has a FIXED, distinct backend id (BACKEND_A_ID, BACKEND_B_ID), written to its
+    data directory before it starts, so `/v1/health` names it and a test (and proxy.log) can tell which
+    backend answered. The app is launched with `-orynBackendAllow <A>,<B>` (Stack.swift), so its
+    discovery can never adopt a backend outside the stack (e.g. a real one on the same Mac).
+    POST /fresh?...&ble=1             the new device is NOT started: a virtual Bluetooth peripheral
+                                      (sim.ble_peripheral, the device's real provisioning + proof-of-
+                                      possession code) listens on 127.0.0.1:--ble-port instead and starts
+                                      the device runtime (reporting to backend A) once Wi-Fi is joined.
+                                      The app reaches it with `-orynSimulatedBLE 127.0.0.1:<port>`.
+    GET  /ble/label                   the printed label: device id, setup code, QR text (throwaway).
+    POST /ble/stop | /ble/start       interrupt pairing (the peripheral powers off) / power it on again
+                                      with the same identity and setup code.
+    POST /backend/restart[?rotate_secret=1]
+                                      stop backend A and start it again on the SAME data (same id,
+                                      accounts, sessions, device rows, port). The proxy stays up.
+                                      rotate_secret=1: with a new JWT secret, so every session it
+                                      issued is now invalid (scenario 15).
+    POST /backend-b/start[?mdns=1]    a second real backend (own port --backend-b-port, own data, id
+                                      BACKEND_B_ID) with the SAME email/password as the current account
+                                      (so a token from A is a stranger to B). mdns=1 publishes it as
+                                      _sensordyme-api._tcp (bound to 0.0.0.0 so the Simulator can reach
+                                      the advertised LAN address): discovery is exercised for real.
+    POST /backend-b/stop
+    POST /device/ip-change            restart the device (same identity, same backend) with its local
+                                      API on --local-alt-port instead of 8899: its address changed.
+    GET  /proxy/requests?since=N      every app request the proxy saw after sequence N, each with the
+                                      backend id that answered it ({"requests": [...], "next": M}).
+    POST /session/revoke?token=T      revoke that session on backend A (POST /v1/logout with it).
     POST /reset                       (manual use) server answering, custom rules off, plain driver_safety
                                       mode, device running "attentive", protection resumed. Keeps the
                                       account, pairing and event history; the tests use /fresh.
@@ -76,10 +105,12 @@ the test runner passes neither.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import shutil
 import signal
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -110,12 +141,49 @@ CONTROLLER_CLIENT_HEADER = "X-UITest-Controller"
 #: M12: the virtual device's local API (feed, /api/local/*) when a test asks for it
 #: (POST /fresh?dashboard=1). Loopback only, and always with a dashboard token.
 LOCAL_PORT = 8899
+#: The stack's backend ids (cloud/mdns.py backend_id format, "bk_" + 12 hex).
+#: Fixed and distinct, so "which backend answered" is a fact in every log line
+#: and the app's allowlist (-orynBackendAllow) can name them before they start.
+#: "7e57" reads "test": never the id of a real backend.
+BACKEND_A_ID = "bk_7e57a0000001"
+BACKEND_B_ID = "bk_7e57b0000002"
+BLE_PORT = 8791
+BACKEND_B_PORT = 8798
+LOCAL_ALT_PORT = 8900
+
+
+def _wait_health(url: str, expect_id: str, log: Path, process: subprocess.Popen) -> None:
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            raise SystemExit(f"backend exited ({process.returncode}); see {log}")
+        try:
+            with urllib.request.urlopen(f"{url}/v1/health", timeout=2) as r:  # noqa: S310 - loopback
+                answered = json.loads(r.read() or b"{}").get("id")
+            if answered != expect_id:
+                raise SystemExit(f"the backend at {url} says id {answered!r}, not {expect_id!r}")
+            return
+        except OSError:
+            time.sleep(0.3)
+    raise SystemExit(f"backend did not come up; see {log}")
 
 
 class Stack:
     def __init__(self, work: Path, backend_port: int, python: str, dashboard_port: int | None = None,
-                 local_camera_while_stopped: bool = True) -> None:
+                 local_camera_while_stopped: bool = True, backend_b_port: int = BACKEND_B_PORT,
+                 ble_port: int = BLE_PORT, local_alt_port: int = LOCAL_ALT_PORT) -> None:
         self.work, self.python = work, python
+        self.backend_id = BACKEND_A_ID
+        self.backend_b_port, self.ble_port, self.local_alt_port = backend_b_port, ble_port, local_alt_port
+        self.backend_b: subprocess.Popen | None = None
+        self.backend_b_mdns = False
+        self.ble: subprocess.Popen | None = None
+        #: The device's local API port when it serves one (LOCAL_PORT, or the
+        #: alternate one after POST /device/ip-change).
+        self.local_port = LOCAL_PORT
+        #: Every app request through the proxy: (seq, time, method, path, status, mode, backend id).
+        self.requests: list[dict] = []
+        self.requests_lock = threading.Lock()
         #: Render options (module docstring): the device's own feed, and whether a
         #: stopped device still shows it on the local network.
         self.dashboard_port = dashboard_port
@@ -144,19 +212,105 @@ class Stack:
                 "SENSORDYME_CLIENT_IP_HEADER": CONTROLLER_CLIENT_HEADER}
 
     def start_backend(self) -> None:
+        data = self.work / "backend"
+        data.mkdir(parents=True, exist_ok=True)
+        # The fixed id, before the backend's first /v1/health could mint a random one.
+        (data / ".backend_id").write_text(BACKEND_A_ID + "\n")
         log = open(self.work / "backend.log", "ab")  # noqa: SIM115 - lives as long as the process
         self.backend = subprocess.Popen(
             [self.python, "-m", "sim.backend", "--port", str(self.backend_port), "--data-dir",
-             str(self.work / "backend"), "--email", self.email, "--password", self.password],
+             str(data), "--email", self.email, "--password", self.password],
             cwd=REPO, env=self._env(), stdout=log, stderr=subprocess.STDOUT)
-        deadline = time.monotonic() + 60
+        _wait_health(self.backend_url, BACKEND_A_ID, self.work / "backend.log", self.backend)
+
+    def restart_backend(self, rotate_secret: bool = False) -> None:
+        """POST /backend/restart: the same backend (data, id, port) after a restart.
+        rotate_secret: with a new JWT signing secret, so every session it issued
+        is invalid (scenario 15: the server can no longer vouch for the token)."""
+        self.stop_backend()
+        if rotate_secret:
+            (self.work / "backend" / ".jwt_secret").unlink(missing_ok=True)
+            self._token = None
+        self.start_backend()
+
+    # ------------------------------------------------------------------ backend B
+    @property
+    def backend_b_url(self) -> str:
+        return f"http://127.0.0.1:{self.backend_b_port}"
+
+    def start_backend_b(self, mdns: bool = False) -> None:
+        self.stop_backend_b()
+        data = self.work / "backend_b"
+        data.mkdir(parents=True, exist_ok=True)
+        (data / ".backend_id").write_text(BACKEND_B_ID + "\n")
+        env = self._env()
+        if mdns:
+            env["SENSORDYME_PORT"] = str(self.backend_b_port)  # what cloud/mdns.py announces
+        log = open(self.work / "backend_b.log", "ab")  # noqa: SIM115
+        # Advertised over mDNS, it must answer at the LAN address it announces;
+        # otherwise loopback only, like backend A.
+        host = "0.0.0.0" if mdns else "127.0.0.1"  # noqa: S104 - opt-in, throwaway data
+        self.backend_b = subprocess.Popen(
+            [self.python, "-m", "sim.backend", "--host", host, "--port", str(self.backend_b_port),
+             "--data-dir", str(data), "--email", self.email, "--password", self.password,
+             *(["--mdns"] if mdns else [])],
+            cwd=REPO, env=env, stdout=log, stderr=subprocess.STDOUT)
+        self.backend_b_mdns = mdns
+        _wait_health(self.backend_b_url, BACKEND_B_ID, self.work / "backend_b.log", self.backend_b)
+
+    def stop_backend_b(self) -> None:
+        _terminate(self.backend_b)
+        self.backend_b = None
+        self.backend_b_mdns = False
+
+    # ------------------------------------------------------------------ Bluetooth peripheral
+    def start_ble(self) -> None:
+        """The unpaired device's Bluetooth side; it starts the device runtime on join."""
+        self.stop_ble()
+        log_path = self.work / "ble.log"
+        # The log is appended to across tests: only THIS start's ready line counts.
+        offset = log_path.stat().st_size if log_path.exists() else 0
+        log = open(log_path, "ab")  # noqa: SIM115
+        self.ble = subprocess.Popen(
+            [self.python, "-m", "sim.ble_peripheral", "--port", str(self.ble_port), "--state-dir",
+             str(self.work / "device"), "--factory", str(self.work / "backend" / "factory.json"),
+             "--start-device", "--backend", self.backend_url, "--scenario", "attentive"],
+            cwd=REPO, env=self._env(), stdout=log, stderr=subprocess.STDOUT)
+        deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
-            try:
-                with urllib.request.urlopen(f"{self.backend_url}/v1/health", timeout=2):  # noqa: S310
-                    return
-            except OSError:
-                time.sleep(0.3)
-        raise SystemExit("backend did not come up; see backend.log")
+            if self.ble.poll() is not None:
+                raise ValueError("the Bluetooth peripheral exited; see ble.log")
+            with open(log_path, "rb") as f:
+                f.seek(offset)
+                ready = b"SIMBLE READY" in f.read()
+            if ready and (self.work / "device" / "identity.json").exists():
+                return
+            time.sleep(0.2)
+        raise ValueError("the Bluetooth peripheral did not start within 30 s; see ble.log")
+
+    def stop_ble(self) -> None:
+        # Its SIGTERM handler also stops the device runtime it started.
+        _terminate(self.ble)
+        self.ble = None
+
+    def ble_label(self) -> dict:
+        state = self.work / "device"
+        code = (state / "ble_setup_code").read_text().strip()
+        identity = json.loads((state / "identity.json").read_text())
+        device_id = identity.get("hardware_id") or identity.get("device_id")
+        return {"device_id": device_id, "setup_code": code, "qr": f"SDSETUP:1:{device_id}:{code}",
+                "port": self.ble_port}
+
+    # ------------------------------------------------------------------ proxy record
+    def record_request(self, method: str, path: str, status: int, answered_id: str | None) -> dict:
+        with self.requests_lock:
+            entry = {"seq": len(self.requests) + 1, "time": time.time(), "method": method, "path": path,
+                     "status": status, "mode": self.mode,
+                     # The backend the proxy forwards to (always A); for /v1/health,
+                     # the id that backend itself put in its answer.
+                     "backend_id": answered_id or (self.backend_id if self.backend else None)}
+            self.requests.append(entry)
+        return entry
 
     def factory(self) -> dict:
         return json.loads((self.work / "backend" / "factory.json").read_text())
@@ -165,7 +319,7 @@ class Stack:
         with self.lock:
             self._stop_device_locked()
             log = open(self.work / "device.log", "ab")  # noqa: SIM115
-            port = self.dashboard_port or (LOCAL_PORT if self.local_dashboard else None)
+            port = self.dashboard_port or (self.local_port if self.local_dashboard else None)
             # With a port the virtual device ALWAYS has a dashboard token
             # (sim/device.py `dashboard_token`): on loopback with no token the
             # dashboard would let everything in, and a local-access journey
@@ -218,18 +372,23 @@ class Stack:
         raise ValueError(f"the device did not acknowledge health freeze={frozen} within 10 s; see device.log")
 
     def stop_backend(self) -> None:
-        if self.backend and self.backend.poll() is None:
-            self.backend.terminate()
-            try:
-                self.backend.wait(10)
-            except subprocess.TimeoutExpired:
-                self.backend.kill()
-                self.backend.wait(10)
+        _terminate(self.backend)
         self.backend = None
 
     def close(self) -> None:
+        self.stop_ble()
         self.stop_device()
         self.stop_backend()
+        self.stop_backend_b()
+
+    def change_device_address(self) -> None:
+        """POST /device/ip-change: the same device (identity, backend, pairing) comes
+        back with its local API at another address (port); its uplink is unchanged."""
+        if not self.local_dashboard:
+            raise ValueError("the device serves no local API in this test (fresh with dashboard=1)")
+        scenario = self.scenario or "attentive"
+        self.local_port = self.local_alt_port if self.local_port == LOCAL_PORT else LOCAL_PORT
+        self.start_device(scenario)
 
     def local_api(self, path: str) -> tuple[int, object]:
         """GET the device's own local API with its dashboard token (M12 journeys).
@@ -237,7 +396,7 @@ class Stack:
         The controller's view of what the DEVICE says, independent of the app:
         e.g. that a stop sent from the app over the local path was applied and
         recorded as `by: local_app`."""
-        port = self.dashboard_port or LOCAL_PORT
+        port = self.dashboard_port or self.local_port
         token = (self.work / "device" / "dashboard_token").read_text().strip()
         request = urllib.request.Request(f"http://127.0.0.1:{port}{path}",
                                          headers={"X-Device-Token": token})
@@ -247,7 +406,8 @@ class Stack:
         except urllib.error.HTTPError as e:
             return e.code, json.loads(e.read() or b"null")
 
-    def fresh(self, claimed: bool, tag: str, dashboard: bool = False, scenario: str = "attentive") -> dict:
+    def fresh(self, claimed: bool, tag: str, dashboard: bool = False, scenario: str = "attentive",
+              ble: bool = False) -> dict:
         """A new world for one test (POST /fresh in the module docstring).
 
         Nothing a previous test did can reach the next one: the backend's whole
@@ -259,18 +419,28 @@ class Stack:
         to, with a marker per test."""
         self.generation += 1
         self.email = f"uitest-{self.generation}@sensordyme.local"
-        for name in ("backend.log", "device.log", "proxy.log"):
+        for name in ("backend.log", "device.log", "proxy.log", "backend_b.log", "ble.log"):
             with open(self.work / name, "a") as f:
                 f.write(f"\n===== fresh #{self.generation} for {tag or '?'} "
                         f"({time.strftime('%H:%M:%S')}), account {self.email} =====\n")
+        self.stop_ble()
         self.stop_device()
         self.stop_backend()
-        for name in ("backend", "device"):
+        self.stop_backend_b()
+        for name in ("backend", "device", "backend_b"):
             shutil.rmtree(self.work / name, ignore_errors=True)
         self._token = None
         self.last_devices = None
         self.local_dashboard = dashboard
+        self.local_port = LOCAL_PORT
         self.start_backend()
+        if ble:
+            # Not powered on as an installed device: an unpaired one in its box,
+            # reachable over (simulated) Bluetooth only. It reports once it has Wi-Fi.
+            if claimed:
+                raise ValueError("ble=1 is an unpaired device: use claimed=0")
+            self.start_ble()
+            return self.state()
         self.start_device(scenario)
         if claimed:
             status, answer = self.api("POST", "/v1/devices/claim",
@@ -329,6 +499,16 @@ class Stack:
         except urllib.error.HTTPError as e:
             return e.code, json.loads(e.read() or b"null")
 
+    def api_with_token(self, method: str, path: str, token: str) -> tuple[int, object]:
+        request = urllib.request.Request(f"{self.backend_url}{path}", data=b"{}", method=method,  # noqa: S310
+                                         headers={"Content-Type": "application/json",
+                                                  "Authorization": f"Bearer {token}"})
+        try:
+            with urllib.request.urlopen(request, timeout=10) as r:  # noqa: S310 - loopback
+                return r.status, json.loads(r.read() or b"null")
+        except urllib.error.HTTPError as e:
+            return e.code, None
+
     def token(self) -> str:
         if self._token is None:
             status, answer = self.api("POST", "/v1/login", {"email": self.email, "password": self.password},
@@ -382,11 +562,27 @@ class Stack:
             events = len(answer.get("events", [])) if status == 200 and isinstance(answer, dict) else 0
         return {"mode": self.mode, "fault_path": self.fault_path, "scenario": self.scenario,
                 "backend_running": bool(self.backend and self.backend.poll() is None),
+                "backend_id": self.backend_id, "backend_ids": [BACKEND_A_ID, BACKEND_B_ID],
+                "backend_b_running": bool(self.backend_b and self.backend_b.poll() is None),
+                "backend_b_id": BACKEND_B_ID, "backend_b_url": self.backend_b_url,
+                "backend_b_mdns": self.backend_b_mdns,
+                "ble_running": bool(self.ble and self.ble.poll() is None), "ble_port": self.ble_port,
+                "local_port": self.local_port, "device_reported": self.device_reported(),
                 "local_dashboard": self.local_dashboard,
                 "device_running": bool(self.device and self.device.poll() is None),
                 "claim_code": self.factory()["devices"][0]["claim_code"],
                 "email": self.email, "password": self.password, "device_id": device_id, "events": events,
                 "generation": self.generation, "health_frozen": self.health_frozen}
+
+
+def _terminate(process: subprocess.Popen | None) -> None:
+    if process and process.poll() is None:
+        process.terminate()
+        try:
+            process.wait(10)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(10)
 
 
 class AppPort:
@@ -421,6 +617,13 @@ def proxy_handler(stack: Stack):
             pass
 
         def _forward(self) -> None:
+            if stack.mode == "down":
+                # Closing the listening socket refuses NEW connections; a kept-alive
+                # one would still be served. Drop it unanswered, as a dead server would.
+                self.close_connection = True
+                with contextlib.suppress(OSError):
+                    self.connection.shutdown(socket.SHUT_RDWR)
+                return
             length = int(self.headers.get("Content-Length") or 0)
             body = self.rfile.read(length) if length else None
             faulted = self.path.startswith(stack.fault_path) and not self.path.startswith("/v1/health")
@@ -454,10 +657,19 @@ def proxy_handler(stack: Stack):
 
         def _send(self, status: int, payload: bytes, ctype: str | None, extra=()) -> None:
             # Every app request and its answer, for telling "the app never sent it"
-            # from "the backend or device dropped it" when a tap seems to do nothing.
+            # from "the backend or device dropped it" when a tap seems to do nothing,
+            # and WHICH backend answered (its id; for /v1/health, the id in the reply).
+            path = urlparse(self.path).path
+            answered = None
+            if path == "/v1/health":
+                try:
+                    answered = json.loads(payload or b"{}").get("id")
+                except (ValueError, AttributeError):
+                    answered = None
+            entry = stack.record_request(self.command, path, status, answered)
             with open(stack.work / "proxy.log", "a") as f:
-                f.write(f"{time.strftime('%H:%M:%S')} {self.command} {urlparse(self.path).path} -> {status} "
-                        f"[{stack.mode}]\n")
+                f.write(f"{time.strftime('%H:%M:%S')} #{entry['seq']} {self.command} {path} -> {status} "
+                        f"[{stack.mode}] backend={entry['backend_id']}\n")
             self.send_response(status)
             for k, v in extra:
                 if k.lower() not in HOP_HEADERS and k.lower() != "content-type":
@@ -534,6 +746,18 @@ def control_handler(stack: Stack, app_port: AppPort, stop: threading.Event, simu
                                   "clients": len((clients or {}).get("clients", [])) if isinstance(clients, dict)
                                   else 0,
                                   "preset": presets.get("active") if isinstance(presets, dict) else None})
+            elif path == "/ble/label":
+                try:
+                    self._reply(200, stack.ble_label())
+                except (OSError, ValueError) as e:
+                    self._reply(503, {"error": str(e)})
+            elif path == "/proxy/requests":
+                q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+                since = int(q.get("since", "0") or 0)
+                with stack.requests_lock:
+                    rows = [r for r in stack.requests if r["seq"] > since]
+                    last = len(stack.requests)
+                self._reply(200, {"requests": rows, "next": last})
             elif path == "/app/alert-decisions":
                 try:
                     journal = app_alert_journal(simulator)
@@ -563,7 +787,8 @@ def control_handler(stack: Stack, app_port: AppPort, stop: threading.Event, simu
                 stack.fault_path = "/v1/"
                 app_port.up()
                 return stack.fresh(claimed=q.get("claimed", "1") != "0", tag=q.get("tag", ""),
-                                   dashboard=q.get("dashboard") == "1", scenario=q.get("scenario", "attentive"))
+                                   dashboard=q.get("dashboard") == "1", scenario=q.get("scenario", "attentive"),
+                                   ble=q.get("ble") == "1")
             if path == "/app/alert-decisions/clear":
                 app_alert_journal(simulator).unlink(missing_ok=True)
                 return {"cleared": True}
@@ -575,6 +800,36 @@ def control_handler(stack: Stack, app_port: AppPort, stop: threading.Event, simu
                 app_port.down()
                 stack.mode = "down"
                 return {"backend_running": False}
+            if path == "/backend/restart":
+                stack.restart_backend(rotate_secret=q.get("rotate_secret") == "1")
+                if stack.mode == "down":
+                    stack.mode = "pass"
+                app_port.up()
+                return stack.state()
+            if path == "/backend-b/start":
+                stack.start_backend_b(mdns=q.get("mdns") == "1")
+                return stack.state()
+            if path == "/backend-b/stop":
+                stack.stop_backend_b()
+                return stack.state()
+            if path == "/ble/start":
+                stack.start_ble()
+                return stack.state()
+            if path == "/ble/stop":
+                stack.stop_ble()
+                return stack.state()
+            if path == "/session/revoke":
+                # Scenario 15: the session the app holds is revoked on the backend
+                # (POST /v1/logout with that token), as an expiry or a sign-out
+                # elsewhere would. The token comes from GET /session (loopback only).
+                token = q.get("token", "")
+                if not token:
+                    raise ValueError("token is required")
+                status, _ = stack.api_with_token("POST", "/v1/logout", token)
+                return {"revoked": status == 200, "status": status}
+            if path == "/device/ip-change":
+                stack.change_device_address()
+                return stack.state()
             if path == "/mode":
                 if q.get("m") not in MODES:
                     raise ValueError(f"m must be one of {', '.join(MODES)}")
@@ -647,6 +902,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--claimed", action="store_true", help="claim the device for the demo account at start")
     parser.add_argument("--device-dashboard-port", type=int, default=None,
                         help="serve the virtual device's own feed on this port (renders; default: none)")
+    parser.add_argument("--backend-b-port", type=int, default=BACKEND_B_PORT,
+                        help="the second backend (POST /backend-b/start)")
+    parser.add_argument("--ble-port", type=int, default=BLE_PORT,
+                        help="the virtual Bluetooth peripheral (POST /fresh?ble=1)")
+    parser.add_argument("--local-alt-port", type=int, default=LOCAL_ALT_PORT,
+                        help="the device's local API after POST /device/ip-change")
     parser.add_argument("--simulator", default="booted",
                         help="the Simulator the app runs in (for GET /app/alert-decisions; default: booted)")
     parser.add_argument("--no-local-camera-while-stopped", action="store_true",
@@ -655,7 +916,8 @@ def main(argv: list[str] | None = None) -> int:
     args.work.mkdir(parents=True, exist_ok=True)
 
     stack = Stack(args.work, args.backend_port, args.python, dashboard_port=args.device_dashboard_port,
-                  local_camera_while_stopped=not args.no_local_camera_while_stopped)
+                  local_camera_while_stopped=not args.no_local_camera_while_stopped,
+                  backend_b_port=args.backend_b_port, ble_port=args.ble_port, local_alt_port=args.local_alt_port)
     stop = threading.Event()
     app_port = AppPort(args.app_port, stack)
     control = ThreadingHTTPServer(("127.0.0.1", args.control_port), control_handler(stack, app_port, stop, args.simulator))

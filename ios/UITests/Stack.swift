@@ -38,14 +38,41 @@ enum Stack {
     /// 127.0.0.1:8899, with a dashboard token, for the direct-connection journey.
     /// `scenario` (M13) starts the new device with that sim/scenario.py scenario
     /// (`showcase`: a repeating simulated distraction for presentation mode).
+    /// `ble: true` (pairing journeys) leaves the new device unpaired in its box:
+    /// only its simulated Bluetooth side runs (127.0.0.1:8791), and it starts
+    /// reporting to backend A once the app has given it Wi-Fi.
     static func fresh(for test: XCTestCase, claimed: Bool = true, dashboard: Bool = false,
-                      scenario: String = "attentive") throws {
+                      scenario: String = "attentive", ble: Bool = false) throws {
         let tag = testName(test)
         let answer = try request("POST", "/fresh?claimed=\(claimed ? 1 : 0)&dashboard=\(dashboard ? 1 : 0)"
-                                 + "&scenario=\(scenario)&tag=\(tag)", timeout: 150)
-        guard answer["device_running"] as? Bool == true, (answer["device_id"] is Int) == claimed else {
+                                 + "&scenario=\(scenario)&ble=\(ble ? 1 : 0)&tag=\(tag)", timeout: 150)
+        let ready = ble ? answer["ble_running"] as? Bool == true : answer["device_running"] as? Bool == true
+        guard ready, (answer["device_id"] is Int) == claimed else {
             throw ControllerError(message: "the fresh state for \(tag) is not what was asked for: \(answer)")
         }
+        if let ids = answer["backend_ids"] as? [String] { backendIDs = ids }
+    }
+
+    /// The stack's backend ids (fixed, distinct: uitest_control.py BACKEND_A_ID/B_ID).
+    /// Every launch passes them as the app's backend allowlist, so discovery can
+    /// never adopt a backend outside the stack -- e.g. a real one on this Mac.
+    private(set) static var backendIDs: [String] = []
+
+    /// `-orynBackendAllow <id>,<id>` (DEBUG only; the harness rule in
+    /// docs/E2E_PAIRING_MATRIX.md): appended to every launch, journeys and audits.
+    static var backendAllowArguments: [String] {
+        if backendIDs.isEmpty, let ids = state()["backend_ids"] as? [String] { backendIDs = ids }
+        return backendIDs.isEmpty ? [] : ["-orynBackendAllow", backendIDs.joined(separator: ",")]
+    }
+
+    /// The unpaired device's label (pairing journeys): device id, setup code, QR text, port.
+    static func bleLabel() -> [String: Any] { get("/ble/label") }
+
+    /// The app requests the proxy saw after `since`, each with the id of the
+    /// backend that answered it, and the sequence number to ask from next.
+    static func proxyRequests(since: Int) -> (requests: [[String: Any]], next: Int) {
+        let answer = get("/proxy/requests?since=\(since)")
+        return (answer["requests"] as? [[String: Any]] ?? [], answer["next"] as? Int ?? since)
     }
 
     /// "test03_Discovery" from "-[OrynJourneysUITests test03_Discovery]".
@@ -87,7 +114,28 @@ enum Stack {
     /// environment: ORYN_UITEST_ARGS, space-separated (TEST_RUNNER_ORYN_UITEST_ARGS).
     static var extraLaunchArguments: [String] {
         (ProcessInfo.processInfo.environment["ORYN_UITEST_ARGS"] ?? "")
-            .split(separator: " ").map(String.init)
+            .split(separator: " ").map(String.init) + backendAllowArguments
+    }
+
+    /// Runs `body` as an expected failure for a reported product defect
+    /// (docs/E2E_PAIRING_MATRIX.md "Defects"). Strict; ORYN_UITEST_DEFECTS_FIXED=1 runs it plain.
+    static func expectingKnownDefect(_ id: String, _ reason: String, _ body: () throws -> Void) rethrows {
+        if ProcessInfo.processInfo.environment["ORYN_UITEST_DEFECTS_FIXED"] == "1" { try body(); return }
+        let options = XCTExpectedFailure.Options()
+        options.isStrict = true
+        try XCTExpectFailure("KNOWN DEFECT \(id) (docs/E2E_PAIRING_MATRIX.md): " + reason, options: options) {
+            try body()
+        }
+    }
+
+    /// Runs `body` as an expected failure for a contract step the app or the
+    /// device does not implement yet (docs/PAIRING_BACKEND_BINDING.md). Strict:
+    /// once it passes the marker must go. ORYN_UITEST_CONTRACT_DONE=1 runs them plain.
+    static func expectingContractGap(_ reason: String, _ body: () throws -> Void) rethrows {
+        if ProcessInfo.processInfo.environment["ORYN_UITEST_CONTRACT_DONE"] == "1" { try body(); return }
+        let options = XCTExpectedFailure.Options()
+        options.isStrict = true
+        try XCTExpectFailure("NOT YET IMPLEMENTED: " + reason, options: options) { try body() }
     }
 
     /// Kept in the result bundle, and written as a PNG when ORYN_UITEST_SHOTS names a folder.
