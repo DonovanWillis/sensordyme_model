@@ -1,3 +1,4 @@
+// run.sh deps: PresetName
 import Foundation
 
 // Run with ios/Tests/run.sh

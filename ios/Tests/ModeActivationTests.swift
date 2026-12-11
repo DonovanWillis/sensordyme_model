@@ -1,7 +1,7 @@
 import Foundation
 
 // Run with ios/Tests/run.sh
-// run.sh deps: ModeSwitchState PresetLibrary
+// run.sh deps: ModeSwitchState PresetLibrary PresetName
 //
 // ModeActivation with a fake transport: the transport is chosen once, a local
 // success withdraws the cloud's pending request (after the person has been

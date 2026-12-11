@@ -1,7 +1,7 @@
 import Foundation
 
 // Run with ios/Tests/run.sh
-// run.sh deps: PresetLibrary InstrumentState ConnectionTruth DevicePresence DeviceStatus PerceptionStatus CapabilityTier StreamLiveness MJPEGStream TrustedDevices LocalAccess BLEProofOfPossession LocalEvents EventModel AlertSound NotificationPolicy LocalDeviceClient
+// run.sh deps: PresetLibrary InstrumentState ConnectionTruth DevicePresence DeviceStatus PerceptionStatus CapabilityTier StreamLiveness MJPEGStream TrustedDevices LocalAccess BLEProofOfPossession LocalEvents EventModel AlertSound NotificationPolicy LocalDeviceClient PresetName
 //
 // M13.1: presentation mode fed by a paired camera opened directly (the M12
 // local path, the account server possibly down). What these pin: the mode

@@ -1,7 +1,7 @@
 import Foundation
 
 // Run with ios/Tests/run.sh
-// run.sh deps: DeviceStatus CapabilityTier PresetLibrary StreamLiveness MJPEGStream
+// run.sh deps: DeviceStatus CapabilityTier PresetLibrary StreamLiveness MJPEGStream PresetName
 
 var failures = 0
 func check(_ condition: Bool, _ what: String) {

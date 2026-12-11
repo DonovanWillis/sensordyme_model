@@ -3150,14 +3150,14 @@ def claim_attested(body: AttestedClaimBody, request: Request, uid: int = Depends
         row = None
         if _KID_RE.fullmatch(body.kid) and _HARDWARE_ID.match(body.device_id):
             row = conn.execute(
-                "SELECT * FROM devices WHERE (auth_kid = ? OR previous_auth_kid = ?) AND hardware_id = ?"
-                " AND auth_revoked_at IS NULL", (body.kid, body.kid, body.device_id)).fetchone()
+                "SELECT * FROM devices WHERE (auth_kid = ? OR previous_auth_kid = ?)"
+                " AND (hardware_id = ? OR hardware_id IS NULL) AND auth_revoked_at IS NULL", (body.kid, body.kid, body.device_id)).fetchone()
             if row is None:
                 # A row inserted by a tool that predates sd-auth-v1 has no auth_kid yet.
                 _backfill_auth_kids(conn)
                 row = conn.execute(
-                    "SELECT * FROM devices WHERE (auth_kid = ? OR previous_auth_kid = ?) AND hardware_id = ?"
-                    " AND auth_revoked_at IS NULL", (body.kid, body.kid, body.device_id)).fetchone()
+                    "SELECT * FROM devices WHERE (auth_kid = ? OR previous_auth_kid = ?)"
+                    " AND (hardware_id = ? OR hardware_id IS NULL) AND auth_revoked_at IS NULL", (body.kid, body.kid, body.device_id)).fetchone()
         key = None
         if row is not None:
             for secret in (row["device_key"], row["previous_device_key"]):
@@ -3175,8 +3175,13 @@ def claim_attested(body: AttestedClaimBody, request: Request, uid: int = Depends
             raise CodedError(403, "attestation_invalid", "the device's attestation does not verify")
         if row["owner_id"] == uid:
             return {"device_id": row["id"], "claimed": False, "already_owned": True}
-        claimed = conn.execute("UPDATE devices SET owner_id = ? WHERE id = ? AND owner_id IS NULL",
-                               (uid, row["id"])).rowcount
+        # A brand-new row has no hardware id until the device first reports, and
+        # the phone claims right after the join -- often first. The tag is the
+        # device's own signature over this id, so record it now (the device's
+        # next report writes the same value). Found by the first-time-pairing E2E.
+        claimed = conn.execute(
+            "UPDATE devices SET owner_id = ?, hardware_id = COALESCE(hardware_id, ?)"
+            " WHERE id = ? AND owner_id IS NULL", (uid, body.device_id, row["id"])).rowcount
         if claimed != 1:
             raise CodedError(409, "owned_elsewhere", "this device belongs to another account")
         _take_new_device(conn, row)

@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 
 // Run with ios/Tests/run.sh
-// run.sh deps: LocalAccess BLEProofOfPossession LocalEvents EventModel AlertSound NotificationPolicy PresetLibrary
+// run.sh deps: LocalAccess BLEProofOfPossession LocalEvents EventModel AlertSound NotificationPolicy PresetLibrary PresetName
 //
 // LocalDeviceClient against a simulated sd-local-v1 device written from
 // docs/LOCAL_ACCESS.md (the device's real Python dashboard is exercised by

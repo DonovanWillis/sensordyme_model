@@ -1,7 +1,7 @@
 import Foundation
 
 // Run with ios/Tests/run.sh
-// run.sh deps: PresetLibrary
+// run.sh deps: PresetLibrary PresetName
 
 var failures = 0
 func check(_ condition: Bool, _ what: String) {

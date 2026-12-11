@@ -40,21 +40,26 @@ def test_first_time_pairing_then_reprovisioning_the_same_unit(tmp_path):
     assert summary["secrets_in_evidence"] == []
     assert summary["ok"]
 
-    # The device side: proof before anything secret, then one join.
-    assert first["device_auth_messages"] == [
+    # The device side: proof before anything secret, then the sd-bind-v1
+    # "which backend / vouch for this account" exchange, then one join.
+    auth = first["device_auth_messages"]
+    assert [m for m in auth if not m.endswith((" bind", " bound"))] == [
         "app->device hello", "device->app challenge", "app->device proof", "device->app proven",
         "app->device creds", "device->app accepted"]
-    # The account side: a refused claim, then the real one, then the mode.
+    proven, creds = auth.index("device->app proven"), auth.index("app->device creds")
+    assert auth[proven + 1:creds] and all(m.endswith((" bind", " bound")) for m in auth[proven + 1:creds])
+    # The account side: the device vouched, so the claim needs no typed code
+    # (docs/PAIRING_BACKEND_BINDING.md §6.2), then the mode.
     calls = first["api_calls"]
-    assert "POST /v1/devices/claim -> 404" in calls and "POST /v1/devices/claim -> 200" in calls
-    assert calls.index("POST /v1/devices/claim -> 404") < calls.index("POST /v1/devices/claim -> 200")
+    assert "POST /v1/claims/challenge -> 200" in calls and "POST /v1/claims/attested -> 200" in calls
+    assert not any(c.startswith("POST /v1/devices/claim") for c in calls), "no claim code was typed"
     assert any(c.startswith("POST /v1/devices/") and c.endswith("/preset -> 200") for c in calls)
     (row,) = first["backend_after"]
     assert row["online"] and row["hardware_id"].startswith("SD-SIM-")
     assert row["desired_preset"] or row["active_preset"], "a monitoring mode was set"
 
     # The same unit moved: no claim, same account row.
-    assert not any("/claim" in c for c in again["api_calls"])
+    assert not any(c.startswith(("POST /v1/devices/claim", "POST /v1/claims/attested")) for c in again["api_calls"])
     (moved,) = again["backend_after"]
     assert moved["id"] == row["id"] and moved["hardware_id"] == row["hardware_id"]
     assert (tmp_path / "evidence" / "summary.json").exists()

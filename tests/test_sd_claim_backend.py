@@ -164,12 +164,29 @@ def test_wrong_device_id_for_kid(backend):
     assert _owner(backend) is None
 
 
-def test_a_device_that_never_reported_its_hardware_id_is_unknown(backend):
+def test_a_device_that_has_not_reported_yet_is_claimed_by_its_attestation(backend):
+    # The phone claims right after the join, usually before the new device's
+    # first report has filled in hardware_id (found by the first-time-pairing
+    # E2E: 404 device_unknown on every brand-new unit). The tag is the device's
+    # own signature over the id, so the row is found by kid and the id recorded.
     with backend.app.db() as conn:
         conn.execute("UPDATE devices SET hardware_id = NULL")
     alice = backend.user("alice@example.com")
     r = _claim(backend, alice, _attest(_challenge(backend, alice)))
-    assert r.status_code == 404 and r.json()["code"] == "device_unknown"
+    assert r.status_code == 200 and r.json()["claimed"] is True, r.text
+    with backend.app.db() as conn:
+        assert conn.execute("SELECT hardware_id FROM devices").fetchone()[0] == HW
+
+
+def test_a_not_yet_reported_device_still_needs_its_own_key(backend):
+    with backend.app.db() as conn:
+        conn.execute("UPDATE devices SET hardware_id = NULL")
+    alice = backend.user("alice@example.com")
+    challenge = _challenge(backend, alice)
+    forged = a.claim_tag(a.DeviceKey("dk_" + "99" * 24), HW, challenge)
+    r = _claim(backend, alice, {**_attest(challenge), "tag": forged})
+    assert r.status_code == 403 and r.json()["code"] == "attestation_invalid"
+    assert _owner(backend) is None
 
 
 def test_rotated_previous_key_is_accepted(backend):
