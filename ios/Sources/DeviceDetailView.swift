@@ -219,6 +219,18 @@ struct DeviceDetailView: View {
                 .padding(.horizontal, SD.Space.md)
                 .padding(.top, SD.Space.xs)
                 .padding(.bottom, SD.Space.xs)
+                // Content fades out before it meets the dock and the tab bar,
+                // rather than showing half-lines between two floating surfaces.
+                .background(alignment: .bottom) {
+                    LinearGradient(stops: [.init(color: SD.Colors.background.opacity(0), location: 0),
+                                           .init(color: SD.Colors.background.opacity(0.92), location: 0.45),
+                                           .init(color: SD.Colors.background, location: 1)],
+                                   startPoint: .top, endPoint: .bottom)
+                        .padding(.top, -SD.Space.lg)
+                        .ignoresSafeArea(edges: .bottom)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
         }
         .orynScreen()
         .navigationTitle(device.name)
