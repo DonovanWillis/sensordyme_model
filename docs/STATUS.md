@@ -15,6 +15,7 @@ Updated 2026-12-10. Branch `fix/auto-device-credential`. Labels: **measured**
 | Dashboard | 7 fixes found by the browser tier (token in URL, 401 handling, refusals shown, contrast) | e2e, headless Chromium, simulated device |
 | Tracking | Shared tracker: motion prediction + tentative patience; ID switches 200 -> 96, false tracks 144 -> 34. Occupancy's PersonTracker: motion prediction, switches 271 -> 207 | synthetic benchmark (docs/research/TRACKING_BENCHMARK.md); no real footage, no Pi |
 | Fall detection | Measured on real footage (CAUCAFall v5, GMDCSA-24, both CC BY 4.0): 50/129 falls (39 %), 8.6 false alarms per ADL hour (wide CI). No module change: the only better-sensitivity candidate (drop 0.4) added held-out false alarms | measured, staged falls, desktop CPU (docs/research/FALL_EVAL_CAUCAFALL.md) |
+| Detector / pose baselines | Shipped decoder: COCO mAP50-95 0.239 (28 product classes); the opt-in `reference` decoder: 0.426 (half-cell anchor offset fixed). Grounding DINO (local Mac): useful as an optional event-snapshot verifier, not live. MediaPipe Pose: OKS AP 0.344, no pose on 28 % of photos | measured, image-level, float ONNX on Mac (docs/research/DETECTOR_BASELINE_2026-12.md); INT8 .hef not measured |
 | UI tests | `UITEST_APP_PORT` lets the XCUITest tier run while a real backend holds 8787 | see final report for the run result |
 | iOS | No dead controls; loading/empty/error states; Reduce Motion everywhere; 44 pt labelled icon buttons; Ask Jupiter provenance; Dynamic Type; Increase Contrast | run.sh + simulator screenshots |
 | Data | `~/SensorDyme-Data` (configurable `SENSORDYME_DATA_ROOT`), guarded downloads, manifests, licence matrix, COCO val + Open Images subset, FiftyOne + Label Studio workflow, hard-negative pipeline, leak-proof splits | docs/datasets/ |
@@ -25,6 +26,10 @@ Updated 2026-12-10. Branch `fix/auto-device-credential`. Labels: **measured**
 * **Pi 5 + Hailo-8L unreachable**: no hardware validation of the tracker,
   mediapipe 0.10.18, latency, thermals or deployment. Not tested.
 * **Physical iPhone**: BLE pairing, Keychain on hardware, push delivery. Not tested.
+* **Detector decoder**: switching `accelerator.yolo_decoder` to `reference`
+  is the single largest accuracy gain found, but changes every box and score
+  on the device. Needs the Pi: run the INT8 .hef on the same images, then
+  re-check the confidence gates before it becomes the default.
 * **Fall sensitivity vs false alarms**: lowering the drop threshold to 0.4
   catches more held-out falls (26 -> 32 of 62) with more false alarms
   (3 -> 5). Owner decision; real-home ADL footage would settle it.
