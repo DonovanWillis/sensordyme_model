@@ -26,7 +26,9 @@
 # WHAT IT GATES
 #   lint       ruff, rule set pinned in ruff.toml            (blocking)
 #   typecheck  pyright, config in pyrightconfig.json         (blocking)
-#   test       the full pytest suite, with coverage          (blocking)
+#   test       the full pytest suite, with coverage, on Python 3.12 and 3.11
+#              (3.11 is the Pi's interpreter)                (blocking)
+#   secrets    gitleaks over the full git history            (blocking)
 #   audit      pip-audit over the pinned requirements        (NON-blocking)
 #
 # `audit` is deliberately non-blocking. It queries the PyPI advisory database,
@@ -36,7 +38,8 @@
 # past. There are already 16 known advisories here (see the job below); making
 # it blocking on day one would mean disabling it on day two.
 #
-# All four jobs are the same commands `make check` and `make audit` run locally.
+# These jobs run the same commands `make check`, `make audit` and
+# `make secrets-scan` run locally.
 # If CI is red, reproduce it with `make check` before pushing again.
 
 name: CI
@@ -161,10 +164,20 @@ jobs:
   # ==========================================================================
   # test — the suite that actually says whether a fall is still detected
   # ==========================================================================
+  #
+  # Two interpreters. 3.12 matches the development venv (env.PYTHON_VERSION);
+  # 3.11 matches the Raspberry Pi, which runs Raspberry Pi OS's Python 3.11.2.
+  # Code that only the Pi's interpreter would reject (a 3.12-only typing or
+  # f-string feature, a stdlib API added in 3.12) is caught here instead of on
+  # the device. fail-fast is off so one leg's failure does not hide the other's.
   test:
-    name: pytest
+    name: pytest (Python ${{ matrix.python }})
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.11"]
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
@@ -187,7 +200,7 @@ jobs:
 
       - name: Create .venv and install dependencies
         run: |
-          uv venv --python ${{ env.PYTHON_VERSION }} .venv
+          uv venv --python ${{ matrix.python }} .venv
           uv pip install --python .venv/bin/python \
             -r requirements.txt -r cloud/requirements.txt -r requirements-dev.txt
 
@@ -213,12 +226,60 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: test-results
+          # One artifact per matrix leg; two uploads under one name collide.
+          name: test-results-py${{ matrix.python }}
           path: |
             coverage.xml
             junit.xml
           retention-days: 14
           if-no-files-found: warn
+
+  # ==========================================================================
+  # secrets — gitleaks over the full git history (BLOCKING)
+  #
+  # The repository is PUBLIC: a key that reaches any commit is exposed even if
+  # a later commit deletes it, so this scans history, not just the tree. The
+  # triaged false positives are fingerprinted in .gitleaksignore (commit:file:
+  # rule:line), which gitleaks reads from the repo root; a NEW finding is not
+  # covered and fails the job. Same command as `make secrets-scan`.
+  #
+  # The binary is downloaded and checked against a pinned sha256 rather than
+  # using gitleaks/gitleaks-action, which requires a licence key for
+  # organisation-owned repositories. The version matches the pre-commit hook
+  # (.pre-commit-config.yaml, rev v8.30.1). The hash is the linux_x64 line of
+  # gitleaks_8.30.1_checksums.txt from the GitHub release. To bump: change
+  # both, taking the new hash from the release's checksums file.
+  # ==========================================================================
+  secrets:
+    name: gitleaks
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GITLEAKS_VERSION: "8.30.1"
+      GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+    steps:
+      # fetch-depth 0: the full history. A shallow clone would scan one commit
+      # and the .gitleaksignore fingerprints (which name historical commits)
+      # would never be exercised.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+
+      - name: Install gitleaks (sha256-verified)
+        run: |
+          tarball="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -sSfL -o "$RUNNER_TEMP/$tarball" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/$tarball"
+          echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/$tarball" | sha256sum --check --strict
+          mkdir -p "$RUNNER_TEMP/gitleaks"
+          tar -xzf "$RUNNER_TEMP/$tarball" -C "$RUNNER_TEMP/gitleaks" gitleaks
+          "$RUNNER_TEMP/gitleaks/gitleaks" version
+
+      # --redact keeps any real secret out of the public job log.
+      - name: gitleaks git (full history)
+        run: |
+          "$RUNNER_TEMP/gitleaks/gitleaks" git --redact --no-banner \
+            --gitleaks-ignore-path .gitleaksignore --exit-code 1 .
 
   # ==========================================================================
   # accuracy-gate — scores the detector against the State Farm dataset and
