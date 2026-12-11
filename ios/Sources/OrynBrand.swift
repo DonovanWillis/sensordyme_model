@@ -353,7 +353,9 @@ extension View {
 enum OrynAppearance {
     static func apply() {
         let ink = UIColor(SD.Colors.background)
-        let deepInk = UIColor(Color(hex: 0x060707)) // ink-950
+        // The tab bar's own surface: white over the warm page in light, the
+        // deepest ink in dark.
+        let deepInk = UIColor(Color.sdTheme(light: 0xFFFFFF, dark: 0x060707))
         let bone = UIColor(SD.Colors.textPrimary)
         let steel = UIColor(SD.Colors.textDisabled)
         let hairline = UIColor(SD.Colors.border)
@@ -406,7 +408,7 @@ enum OrynAppearance {
 
         // Segmented controls (sensitivity, notify, appearance pickers)
         let segmented = UISegmentedControl.appearance()
-        segmented.selectedSegmentTintColor = UIColor(SD.Colors.borderStrong)
+        segmented.selectedSegmentTintColor = UIColor(SD.Colors.surface)
         segmented.backgroundColor = UIColor(SD.Colors.surfaceRaised)
         segmented.setTitleTextAttributes([
             .foregroundColor: UIColor(SD.Colors.textTertiary),
@@ -417,11 +419,11 @@ enum OrynAppearance {
             .font: UIFont.systemFont(ofSize: 13, weight: .semibold),
         ], for: .selected)
 
-        // Toggles: bone track would swallow the white knob, so "on" is ORYN signal.
-        UISwitch.appearance().onTintColor = UIColor(SD.Colors.signal)
+        // Toggles: the switch token (accent blue in light, signal in dark).
+        UISwitch.appearance().onTintColor = UIColor(SD.Colors.switchOn)
 
         // Alert and confirmation-dialog buttons
-        UIView.appearance(whenContainedInInstancesOf: [UIAlertController.self]).tintColor = bone
+        UIView.appearance(whenContainedInInstancesOf: [UIAlertController.self]).tintColor = UIColor(SD.Colors.accent)
 
         UIRefreshControl.appearance().tintColor = UIColor(SD.Colors.textTertiary)
     }

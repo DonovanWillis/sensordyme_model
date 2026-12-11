@@ -28,75 +28,92 @@ enum SD {
     // MARK: Colour
 
     enum Colors {
-        // Surfaces, darkest to lightest. Each step is one level of elevation;
-        // there are no shadows in a dark UI — a lighter surface does that job.
-        /// The page.
-        static let background = Color(hex: 0x0A0B0C)   // ink-900
-        /// Cards and grouped rows.
-        static let surface = Color(hex: 0x0F1112)      // ink-850
-        /// Things inside cards: chips, tiles, pressed rows.
-        static let surfaceRaised = Color(hex: 0x141618) // ink-800
-        /// Text inputs and the Ask Jupiter bar.
-        static let field = Color(hex: 0x191C1E)        // ink-750
+        // Every token is a pair: the light value (the primary ORYN EDGE look,
+        // warm white with white cards and a blue accent) and the dark value
+        // (the original ink palette, kept for people who choose Dark). Tokens
+        // that carry text or lines also have an Increase Contrast value for
+        // each; tests/test_ios_contrast.py checks both themes.
 
-        /// Behind video. Pure black: footage reads best on a neutral field and a
-        /// tinted box around a night-vision frame looks like a rendering fault.
+        // Surfaces. Light: a warm off-white page with white cards that lift on
+        // a soft shadow. Dark: ink steps, one per level of elevation.
+        /// The page.
+        static let background = Color.sdTheme(light: 0xF6F5F2, dark: 0x0A0B0C)
+        /// Cards and grouped rows.
+        static let surface = Color.sdTheme(light: 0xFFFFFF, dark: 0x0F1112)
+        /// Things inside cards: chips, tiles, pressed rows.
+        static let surfaceRaised = Color.sdTheme(light: 0xF1F0EC, dark: 0x141618)
+        /// Text inputs and the Ask Jupiter bar.
+        static let field = Color.sdTheme(light: 0xF1F0EC, dark: 0x191C1E)
+
+        /// Behind video. Pure black in both themes: footage reads best on a
+        /// neutral field and a tinted box around a night-vision frame looks
+        /// like a rendering fault.
         static let canvas = Color(hex: 0x000000)
 
         // Text
-        static let textPrimary = Color(hex: 0xF2F1ED)   // bone-50
-        // Increase Contrast (Settings > Accessibility > Display & Text Size) lifts
-        // these to the next stronger step: tests/test_ios_contrast.py checks AAA text
-        // and 3:1 lines on every surface.
-        static let textSecondary = Color.sdAdaptive(0xB6BABE, highContrast: 0xD3D6D9) // steel-200
-        /// Captions and metadata. steel-300 rather than steel-400: 400 is under
-        /// 4.5:1 on ink and these are small.
-        static let textTertiary = Color.sdAdaptive(0x8F959B, highContrast: 0xB6BABE)  // steel-300
+        static let textPrimary = Color.sdTheme(light: 0x1C1C1E, dark: 0xF2F1ED,
+                                               lightHC: 0x000000, darkHC: 0xFFFFFF)
+        static let textSecondary = Color.sdTheme(light: 0x55585E, dark: 0xB6BABE,
+                                                 lightHC: 0x2E3034, darkHC: 0xD3D6D9)
+        /// Captions and metadata.
+        static let textTertiary = Color.sdTheme(light: 0x676A70, dark: 0x8F959B,
+                                                lightHC: 0x3F4247, darkHC: 0xB6BABE)
         /// Placeholders and disabled glyphs only.
-        static let textDisabled = Color.sdAdaptive(0x6C7278, highContrast: 0xA3A9AF)  // steel-400
-        static let textOnAccent = Color(hex: 0x0A0B0C)  // ink on bone
+        static let textDisabled = Color.sdTheme(light: 0x9A9DA2, dark: 0x6C7278,
+                                                lightHC: 0x45484D, darkHC: 0xA3A9AF)
+        /// Text on the accent fill: white on blue, ink on bone.
+        static let textOnAccent = Color.sdTheme(light: 0xFFFFFF, dark: 0x0A0B0C)
 
         // Lines. Hairlines carry the structure, so they stay quiet.
-        static let border = Color.sdAdaptive(0x202326, highContrast: 0x666C72)        // ink-700
-        static let borderStrong = Color.sdAdaptive(0x2B2F32, highContrast: 0x7A8086)  // ink-600
+        static let border = Color.sdTheme(light: 0xE6E4DF, dark: 0x202326,
+                                          lightHC: 0x84878C, darkHC: 0x666C72)
+        static let borderStrong = Color.sdTheme(light: 0xD5D3CE, dark: 0x2B2F32,
+                                                lightHC: 0x75787D, darkHC: 0x7A8086)
         /// A focused field or the selected option.
-        static let borderFocus = Color(hex: 0xF2F1ED).opacity(0.42)
+        static let borderFocus = Color.sdTheme(light: 0x0B63CE, dark: 0xF2F1ED).opacity(0.55)
 
-        /// The interactive colour: bone. If it is the brightest thing on the
-        /// screen and it isn't a status, you can tap it.
-        static let accent = Color(hex: 0xF2F1ED)
-        static let accentMuted = Color(hex: 0x202326)
+        /// The interactive colour. Light: ORYN blue (5.6:1 on white, so it can
+        /// be a link's text too). Dark: bone. If it is the strongest colour on
+        /// the screen and it isn't a status, you can tap it.
+        static let accent = Color.sdTheme(light: 0x0B63CE, dark: 0xF2F1ED)
+        /// A quiet accent wash: a selected chip, an icon's halo.
+        static let accentMuted = Color.sdTheme(light: 0xE8F0FB, dark: 0x202326)
 
         /// ORYN signal orange. A brand moment — the live indicator, Jupiter's
-        /// focus — not a general-purpose accent.
+        /// mark — not a general-purpose accent.
         static let signal = Color(hex: 0xFF6A2B)
 
-        // Status. Deliberately distinct from bone so "interactive" and
-        // "something is happening" can never be confused.
-        static let success = Color(hex: 0x8DBF63)       // data-veg
-        static let successMuted = Color(hex: 0x131A10)
-        static let warning = Color(hex: 0xE9B949)       // data-amber
-        static let warningMuted = Color(hex: 0x1D180C)
-        static let danger = Color(hex: 0xE5544B)        // data-alert
-        static let dangerMuted = Color(hex: 0x231110)
-        static let offline = Color(hex: 0x6C7278)       // steel-400
+        // Status. Deliberately distinct from the accent so "interactive" and
+        // "something is happening" can never be confused. The light values are
+        // darker so a status word stays readable on white (at least 4.5:1).
+        static let success = Color.sdTheme(light: 0x2E7D3F, dark: 0x8DBF63)
+        static let successMuted = Color.sdTheme(light: 0xE8F3EA, dark: 0x131A10)
+        static let warning = Color.sdTheme(light: 0x9A5B00, dark: 0xE9B949)
+        static let warningMuted = Color.sdTheme(light: 0xFCF2DF, dark: 0x1D180C)
+        static let danger = Color.sdTheme(light: 0xC8312A, dark: 0xE5544B)
+        static let dangerMuted = Color.sdTheme(light: 0xFCEBEA, dark: 0x231110)
+        static let offline = Color.sdTheme(light: 0x8A8D92, dark: 0x6C7278)
 
-        // Over footage. Opaque-ish black plates, so a label's contrast never
-        // depends on the picture under it (docs/IOS_DESIGN_SYSTEM.md §3), and
-        // the one faint hairline that edges a plate or a control drawn on ink.
+        // Over footage. Opaque-ish black plates in both themes, so a label's
+        // contrast never depends on the picture under it
+        // (docs/IOS_DESIGN_SYSTEM.md §3).
         /// A label or control plate over video (chips, the close button).
         static let plate = Color.black.opacity(0.6)
         /// A plate that carries a sentence rather than a word.
         static let plateStrong = Color.black.opacity(0.7)
-        /// The hairline around a plate, a camera tile or an ink control.
+        /// The hairline around a plate or a camera tile.
         static let plateEdge = Color.white.opacity(0.08)
-        /// A quiet fill for an inactive control drawn on ink (a send key with
-        /// nothing to send).
-        static let inkControl = Color.white.opacity(0.08)
+        /// A quiet fill for an inactive control (a send key with nothing to send).
+        static let inkControl = Color.sdTheme(light: 0x1C1C1E, dark: 0xFFFFFF).opacity(0.08)
 
-        /// The track of a switch that is on. Signal, not bone: on a bone track
-        /// the white knob all but disappeared, so on and off read alike.
-        static let switchOn = signal
+        /// The track of a switch that is on. Light: the accent, as everything
+        /// you can set is. Dark: signal — on a bone track the white knob all but
+        /// disappeared, so on and off read alike.
+        static let switchOn = Color.sdTheme(light: 0x0B63CE, dark: 0xFF6A2B)
+
+        /// The soft shadow under a card in the light theme (none in dark,
+        /// where a lighter surface does that job).
+        static let shadow = Color.sdTheme(light: 0x1C1C1E, dark: 0x000000).opacity(0.07)
     }
 
     // MARK: Typography
@@ -150,39 +167,42 @@ enum SD {
 
     // MARK: Radius
     //
-    // Tighter than the old app. ORYN's shapes are precise rather than soft.
+    // Soft and consistent: a consumer product's corners. Controls 12, cards 20,
+    // the camera 24, so nested shapes stay concentric (24 → 20 → 12).
 
     enum Radius {
-        static let sm: CGFloat = 6
-        static let md: CGFloat = 10
-        static let lg: CGFloat = 14
-        static let xl: CGFloat = 18
-        /// The camera viewport. Nested surfaces step down 22 → 14 → 10 so their
-        /// corners stay concentric with the frame around them.
-        static let camera: CGFloat = 22
+        static let sm: CGFloat = 8
+        static let md: CGFloat = 12
+        static let lg: CGFloat = 20
+        static let xl: CGFloat = 24
+        /// The camera viewport.
+        static let camera: CGFloat = 24
     }
 
     // MARK: Elevation
 
-    /// Kept for API compatibility. A dark UI shows depth with surface steps,
-    /// not shadows, so this draws nothing.
+    /// A card's lift: a soft, low shadow in the light theme (the dark theme
+    /// shows depth with surface steps; its shadow token is near-invisible).
     struct Elevation: ViewModifier {
         var strength: CGFloat = 1
-        func body(content: Content) -> some View { content }
+        func body(content: Content) -> some View {
+            content
+                .shadow(color: SD.Colors.shadow.opacity(strength), radius: 14 * strength, x: 0, y: 4 * strength)
+        }
     }
 
     // MARK: Appearance
 
-    /// Retained so a saved preference still decodes. ORYN EDGE is always dark;
-    /// see SensorDymeApp, which no longer reads this to pick a colour scheme.
+    /// The app's look, chosen in Settings → App preferences. Light is the
+    /// primary ORYN EDGE experience; Dark keeps the original ink palette.
     enum Appearance: String, CaseIterable, Identifiable {
-        case system, light, dark
+        case light, dark, system
 
         var id: String { rawValue }
 
         var title: String {
             switch self {
-            case .system: "System"
+            case .system: "Match iPhone"
             case .light: "Light"
             case .dark: "Dark"
             }
@@ -285,9 +305,14 @@ extension Color {
     /// A colour with a stronger variant for Increase Contrast, resolved by the
     /// system per trait collection, so every existing use of the token adapts
     /// with no change at the call site.
-    static func sdAdaptive(_ normal: UInt32, highContrast: UInt32) -> Color {
+    /// A themed colour: `light` / `dark` by the interface style, each with an
+    /// optional Increase Contrast value. The only way a token picks a colour.
+    static func sdTheme(light: UInt32, dark: UInt32, lightHC: UInt32? = nil, darkHC: UInt32? = nil) -> Color {
         Color(UIColor { traits in
-            UIColor(Color(hex: traits.accessibilityContrast == .high ? highContrast : normal))
+            let high = traits.accessibilityContrast == .high
+            let isDark = traits.userInterfaceStyle == .dark
+            let hex = isDark ? (high ? darkHC ?? dark : dark) : (high ? lightHC ?? light : light)
+            return UIColor(Color(hex: hex))
         })
     }
 
@@ -384,6 +409,11 @@ struct SDCard<Content: View>: View {
                 RoundedRectangle(cornerRadius: SD.Radius.lg, style: .continuous)
                     .fill(raised ? SD.Colors.surfaceRaised : SD.Colors.surface)
             )
+            .overlay(
+                RoundedRectangle(cornerRadius: SD.Radius.lg, style: .continuous)
+                    .strokeBorder(SD.Colors.border.opacity(raised ? 0 : 0.7), lineWidth: 0.5)
+            )
+            .modifier(SD.Elevation(strength: raised ? 0 : 1))
     }
 }
 
@@ -826,16 +856,14 @@ struct SDFloatingSurface<S: Shape>: ViewModifier {
             content
                 .background(shape.fill(SD.Colors.background.opacity(0.55)))
                 .glassEffect(.regular, in: shape)
-                .shadow(color: .black.opacity(shadow ? 0.35 : 0), radius: 24, y: 8)
+                .shadow(color: SD.Colors.shadow.opacity(shadow ? 2 : 0), radius: 24, y: 8)
         } else {
             content
                 .background(shape.fill(SD.Colors.field.opacity(0.72)))
                 .background(.ultraThinMaterial, in: shape)
                 // One highlight hairline, brighter at the top, reads as a lit edge.
-                .overlay(shape.stroke(
-                    LinearGradient(colors: [Color.white.opacity(0.14), Color.white.opacity(0.03)],
-                                   startPoint: .top, endPoint: .bottom), lineWidth: 1))
-                .shadow(color: .black.opacity(shadow ? 0.35 : 0), radius: 24, y: 8)
+                .overlay(shape.stroke(SD.Colors.border, lineWidth: 0.5))
+                .shadow(color: SD.Colors.shadow.opacity(shadow ? 2 : 0), radius: 24, y: 8)
         }
     }
 }
@@ -963,16 +991,7 @@ enum Brand {
 
 struct BrandCard: ViewModifier {
     func body(content: Content) -> some View {
-        content
-            .padding(SD.Space.md)
-            .background(
-                RoundedRectangle(cornerRadius: SD.Radius.lg, style: .continuous)
-                    .fill(SD.Colors.surface)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: SD.Radius.lg, style: .continuous)
-                    .strokeBorder(SD.Colors.border, lineWidth: 1)
-            )
+        SDCard { content }
     }
 }
 
@@ -995,7 +1014,7 @@ struct AnimatedBrandBackground: View {
         ZStack {
             SD.Colors.background
             RadialGradient(
-                colors: [Color(hex: 0x202326).opacity(0.9), SD.Colors.background.opacity(0)],
+                colors: [SD.Colors.accentMuted.opacity(0.9), SD.Colors.background.opacity(0)],
                 center: UnitPoint(x: 0.5, y: 0.0),
                 startRadius: 10,
                 endRadius: 520

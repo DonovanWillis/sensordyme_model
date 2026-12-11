@@ -552,10 +552,12 @@ final class AppState: ObservableObject {
     @AppStorage("accountEmail") var accountEmail: String = ""
     @AppStorage("demoMode") private var storedDemo: Bool = false
     /// Stored raw so the enum can gain cases without invalidating saved values.
-    @AppStorage("appearance") private var storedAppearance: String = SD.Appearance.system.rawValue
+    /// A new key: the old one was written while the app was always dark, so a
+    /// value saved there was never a choice anyone saw. Light is the default.
+    @AppStorage("appearance.v2") private var storedAppearance: String = SD.Appearance.light.rawValue
 
     var appearance: SD.Appearance {
-        get { SD.Appearance(rawValue: storedAppearance) ?? .system }
+        get { SD.Appearance(rawValue: storedAppearance) ?? .light }
         set {
             objectWillChange.send()  // @AppStorage on a plain property won't publish
             storedAppearance = newValue.rawValue

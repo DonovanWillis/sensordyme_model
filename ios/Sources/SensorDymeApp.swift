@@ -19,10 +19,11 @@ struct SensorDymeApp: App {
         WindowGroup {
             RootView()
                 .environmentObject(state)
-                // ORYN EDGE is dark by design. Applied at the root so every
-                // screen, sheet and alert inherits it — a theme applied
-                // per-screen leaves modals in the old one.
-                .preferredColorScheme(.dark)
+                // Light by default, Dark or Match iPhone by choice (Settings →
+                // App preferences). Applied at the root so every screen, sheet
+                // and alert inherits it — a theme applied per-screen leaves
+                // modals in the old one.
+                .preferredColorScheme(state.appearance.colorScheme)
                 .tint(SD.Colors.accent)
                 // At the root, and not per-screen, because losing the backend is
                 // not something one screen recovers from: the app has to keep
