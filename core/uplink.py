@@ -458,7 +458,7 @@ class CloudUplink:
         try:
             backend_id = auth.verify_backend_id(self._keyring, answer, request_nonce=nonce)
         except auth.AuthError as exc:
-            print(f"cloud_uplink: ignored an unverifiable backend id ({exc.reason})")
+            print(f"cloud_uplink: backend id not recorded: backend_auth refused, reason={exc.reason}")
             return
         now = time.time()
         old = self._binding
