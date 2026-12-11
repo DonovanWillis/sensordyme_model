@@ -26,13 +26,23 @@ REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 
 _STATE = Path(tempfile.mkdtemp(prefix="sensordyme-test-state-"))
+# pytest-xdist workers inherit the controller's environment, so a plain
+# setdefault handed every worker the CONTROLLER's paths: one shared database
+# (a "database is locked" race when workers import cloud.app at once, and
+# state leaking between tests in different workers). Values this conftest set
+# are marked, so each process replaces those and only those; a value the
+# developer exported themselves still wins.
+_OWNED = set(filter(None, os.environ.get("_SENSORDYME_TEST_STATE_VARS", "").split(",")))
 for _var, _name in (
     ("SENSORDYME_DB", "sensordyme.db"),
     ("SENSORDYME_JWT_SECRET_FILE", ".jwt_secret"),
     ("SENSORDYME_BACKEND_ID_FILE", ".backend_id"),
     ("SENSORDYME_MONITORING_PATH", "monitoring.json"),
 ):
-    os.environ.setdefault(_var, str(_STATE / _name))
+    if _var in _OWNED or _var not in os.environ:
+        os.environ[_var] = str(_STATE / _name)
+        _OWNED.add(_var)
+os.environ["_SENSORDYME_TEST_STATE_VARS"] = ",".join(sorted(_OWNED))
 # Never announce a test backend on the developer's real network.
 os.environ.setdefault("SENSORDYME_MDNS", "0")
 
