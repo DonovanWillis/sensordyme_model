@@ -1,0 +1,160 @@
+{
+ "split": "tune",
+ "note": "selection rule: max tune sensitivity with tune ADL false alarms <= baseline (0); transition_*/torso_* need experiments/entry_variants.patch",
+ "variants": {
+  "baseline": {
+   "sensitivity": "24/67",
+   "adl_false_alarms": 0,
+   "adl_hours": 0.1732,
+   "adl_fp_per_hour": 0.0,
+   "latency_p50_s": 2.595
+  },
+  "drop_0.3": {
+   "sensitivity": "41/67",
+   "adl_false_alarms": 1,
+   "adl_hours": 0.1732,
+   "adl_fp_per_hour": 5.77,
+   "latency_p50_s": 2.4
+  },
+  "drop_0.4": {
+   "sensitivity": "38/67",
+   "adl_false_alarms": 0,
+   "adl_hours": 0.1732,
+   "adl_fp_per_hour": 0.0,
+   "latency_p50_s": 2.478
+  },
+  "drop_0.45": {
+   "sensitivity": "37/67",
+   "adl_false_alarms": 0,
+   "adl_hours": 0.1732,
+   "adl_fp_per_hour": 0.0,
+   "latency_p50_s": 2.483
+  },
+  "drop_0.5": {
+   "sensitivity": "28/67",
+   "adl_false_alarms": 0,
+   "adl_hours": 0.1732,
+   "adl_fp_per_hour": 0.0,
+   "latency_p50_s": 2.553
+  },
+  "preset_post_surgery": {
+   "sensitivity": "38/67",
+   "adl_false_alarms": 1,
+   "adl_hours": 0.1732,
+   "adl_fp_per_hour": 5.77,
+   "latency_p50_s": 1.998
+  },
+  "torso_1.5": {
+   "sensitivity": "43/67",
+   "adl_false_alarms": 1,
+   "adl_hours": 0.1732,
+   "adl_fp_per_hour": 5.77,
+   "latency_p50_s": 2.364
+  },
+  "torso_2.0": {
+   "sensitivity": "42/67",
+   "adl_false_alarms": 1,
+   "adl_hours": 0.1732,
+   "adl_fp_per_hour": 5.77,
+   "latency_p50_s": 2.382
+  },
+  "torso_2.5": {
+   "sensitivity": "39/67",
+   "adl_false_alarms": 1,
+   "adl_hours": 0.1732,
+   "adl_fp_per_hour": 5.77,
+   "latency_p50_s": 2.4
+  },
+  "torso_3.0": {
+   "sensitivity": "30/67",
+   "adl_false_alarms": 0,
+   "adl_hours": 0.1732,
+   "adl_fp_per_hour": 0.0,
+   "latency_p50_s": 2.478
+  },
+  "torso_4.0": {
+   "sensitivity": "28/67",
+   "adl_false_alarms": 0,
+   "adl_hours": 0.1732,
+   "adl_fp_per_hour": 0.0,
+   "latency_p50_s": 2.504
+  },
+  "transition_w0.5_u0.25": {
+   "sensitivity": "38/67",
+   "adl_false_alarms": 2,
+   "adl_hours": 0.1732,
+   "adl_fp_per_hour": 11.55,
+   "latency_p50_s": 2.478
+  },
+  "transition_w0.5_u0.5": {
+   "sensitivity": "38/67",
+   "adl_false_alarms": 1,
+   "adl_hours": 0.1732,
+   "adl_fp_per_hour": 5.77,
+   "latency_p50_s": 2.478
+  },
+  "transition_w0.5_u1.0": {
+   "sensitivity": "38/67",
+   "adl_false_alarms": 1,
+   "adl_hours": 0.1732,
+   "adl_fp_per_hour": 5.77,
+   "latency_p50_s": 2.478
+  },
+  "transition_w1.0_u0.25": {
+   "sensitivity": "40/67",
+   "adl_false_alarms": 5,
+   "adl_hours": 0.1732,
+   "adl_fp_per_hour": 28.86,
+   "latency_p50_s": 2.436
+  },
+  "transition_w1.0_u0.5": {
+   "sensitivity": "40/67",
+   "adl_false_alarms": 4,
+   "adl_hours": 0.1732,
+   "adl_fp_per_hour": 23.09,
+   "latency_p50_s": 2.436
+  },
+  "transition_w1.0_u1.0": {
+   "sensitivity": "40/67",
+   "adl_false_alarms": 2,
+   "adl_hours": 0.1732,
+   "adl_fp_per_hour": 11.55,
+   "latency_p50_s": 2.436
+  },
+  "transition_w1.5_u0.25": {
+   "sensitivity": "42/67",
+   "adl_false_alarms": 5,
+   "adl_hours": 0.1732,
+   "adl_fp_per_hour": 28.86,
+   "latency_p50_s": 2.382
+  },
+  "transition_w1.5_u0.5": {
+   "sensitivity": "41/67",
+   "adl_false_alarms": 4,
+   "adl_hours": 0.1732,
+   "adl_fp_per_hour": 23.09,
+   "latency_p50_s": 2.4
+  },
+  "transition_w1.5_u1.0": {
+   "sensitivity": "41/67",
+   "adl_false_alarms": 2,
+   "adl_hours": 0.1732,
+   "adl_fp_per_hour": 11.55,
+   "latency_p50_s": 2.4
+  },
+  "transition_w2.0_u0.5": {
+   "sensitivity": "41/67",
+   "adl_false_alarms": 4,
+   "adl_hours": 0.1732,
+   "adl_fp_per_hour": 23.09,
+   "latency_p50_s": 2.4
+  },
+  "transition_w2.0_u1.0": {
+   "sensitivity": "41/67",
+   "adl_false_alarms": 2,
+   "adl_hours": 0.1732,
+   "adl_fp_per_hour": 11.55,
+   "latency_p50_s": 2.4
+  }
+ }
+}

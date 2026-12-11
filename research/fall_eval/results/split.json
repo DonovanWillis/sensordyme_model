@@ -1,0 +1,27 @@
+{
+ "lock": "dataops/holdouts/fall-eval-caucafall-gmdcsa24-v1.json",
+ "digest": "42ceb7616ace7115da767da5d0e48536fa46763af78aca74df6c541fec66629a",
+ "holdout_subjects": [
+  "caucafall-S03",
+  "caucafall-S04",
+  "caucafall-S05",
+  "caucafall-S07",
+  "gmdcsa24-S02",
+  "gmdcsa24-S04"
+ ],
+ "tune_subjects": [
+  "caucafall-S01",
+  "caucafall-S02",
+  "caucafall-S06",
+  "caucafall-S08",
+  "caucafall-S09",
+  "caucafall-S10",
+  "gmdcsa24-S01",
+  "gmdcsa24-S03"
+ ],
+ "videos": {
+  "tune": 135,
+  "holdout": 125
+ },
+ "leak_check": "OK"
+}

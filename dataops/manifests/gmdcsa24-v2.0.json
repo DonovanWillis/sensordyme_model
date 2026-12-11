@@ -1,0 +1,124 @@
+{
+ "annotation_format": "per subject ADL.csv / Fall.csv: one row per mp4 with activity time ranges in seconds ('Falling (SW)[3.4 to 6]; Sitting[0 to 3.4]'), time of recording, attire. The v2.0 zip's CSVs have descriptions only; ranges come from repository commit 5abac7693229900cf80f722e878fbb119211fc1c (videos unchanged)",
+ "attribution": "E. Alam, A. Sufian, P. Dutta, M. Leo, I. A. Hameed, \"GMDCSA24: A Dataset for Human Fall Detection in Videos\", Data in Brief (2024); Ekram Alam (2024), GMDCSA24 v2.0 [Data set], Zenodo, doi: 10.5281/zenodo.12921216. Zenodo record licence CC BY 4.0; GitHub repository licence MIT (Copyright (c) 2024 Ekram Alam). No images redistributed.",
+ "class_mapping": {
+  "adl_activities": {
+   "exercise": 11,
+   "lying_down": 14,
+   "pick_up_object": 12,
+   "sit_down": 34,
+   "walk_stand": 10
+  },
+  "rule": "fall onset = start of the Falling range; FW/BW/SW = forward/backward/sideways"
+ },
+ "files": {
+  "bytes": 1109832974,
+  "count": 178,
+  "list": "manifests/gmdcsa24-v2.0.files.jsonl",
+  "list_sha256": "26c86da90eab772a01f743277e3bcc7a64a39205a430ca6c546dcbce124a06c5"
+ },
+ "licence": {
+  "annotations": "CC BY 4.0 (Zenodo record 12921216); MIT (GitHub repository LICENSE)",
+  "class": "commercial_training",
+  "commercial_use": "yes",
+  "media": "CC BY 4.0 / MIT",
+  "source_of_verdict": "Zenodo API metadata.license.id = cc-by-4.0 for record 12921216 (v2.0); GitHub API license.spdx_id = MIT for ekramalam/GMDCSA24-A-Dataset-for-Human-Fall-Detection-in-Videos",
+  "terms_url": "https://creativecommons.org/licenses/by/4.0/",
+  "warranty": "staged falls by consenting adult actors; no frames or faces published"
+ },
+ "name": "gmdcsa24",
+ "notes": "160 videos, 4 subjects, 79 falls",
+ "retrieved_at": "2026-12-11",
+ "schema": "sensordyme.dataset/1",
+ "sources": [
+  {
+   "bytes": 1107543412,
+   "file": "GMDCSA24-v2.0.zip",
+   "md5_published": "49bf4eb15a84cc84cb0a4f9c6ddd59e6",
+   "sha256": "a19489feaed13501931cb46897e05e9ac5b8970a37c01672781d3b7870d08149",
+   "url": "https://zenodo.org/api/records/12921216/files/ekramalam/GMDCSA24-A-Dataset-for-Human-Fall-Detection-in-Videos-v2.0.zip/content",
+   "verified": [
+    "md5 (Zenodo record)"
+   ]
+  },
+  {
+   "bytes": 2598,
+   "file": "raw/gmdcsa24/labels-5abac76932/Subject 1/ADL.csv",
+   "sha256": "9899703edb31776c5b837449f1a9c0efd9f1d84369f0b1443b63253abc38e3a2",
+   "url": "https://raw.githubusercontent.com/ekramalam/GMDCSA24-A-Dataset-for-Human-Fall-Detection-in-Videos/5abac7693229900cf80f722e878fbb119211fc1c/Subject%201/ADL.csv",
+   "verified": [
+    "pinned commit; GitHub compare d3edb5d...5abac76 changes only CSV/README"
+   ]
+  },
+  {
+   "bytes": 2491,
+   "file": "raw/gmdcsa24/labels-5abac76932/Subject 1/Fall.csv",
+   "sha256": "28e55e3fd60f791f02c821e91c2a64362a1dabdbd46a916279655eab83a49754",
+   "url": "https://raw.githubusercontent.com/ekramalam/GMDCSA24-A-Dataset-for-Human-Fall-Detection-in-Videos/5abac7693229900cf80f722e878fbb119211fc1c/Subject%201/Fall.csv",
+   "verified": [
+    "pinned commit; GitHub compare d3edb5d...5abac76 changes only CSV/README"
+   ]
+  },
+  {
+   "bytes": 3407,
+   "file": "raw/gmdcsa24/labels-5abac76932/Subject 2/ADL.csv",
+   "sha256": "c83c19c116e14d82f644040dc07bb14474486c501cb760275a7397837798ea04",
+   "url": "https://raw.githubusercontent.com/ekramalam/GMDCSA24-A-Dataset-for-Human-Fall-Detection-in-Videos/5abac7693229900cf80f722e878fbb119211fc1c/Subject%202/ADL.csv",
+   "verified": [
+    "pinned commit; GitHub compare d3edb5d...5abac76 changes only CSV/README"
+   ]
+  },
+  {
+   "bytes": 3309,
+   "file": "raw/gmdcsa24/labels-5abac76932/Subject 2/Fall.csv",
+   "sha256": "b6829461084e99183014ac72447ebd6879038e1093a23054f396de4426fbde60",
+   "url": "https://raw.githubusercontent.com/ekramalam/GMDCSA24-A-Dataset-for-Human-Fall-Detection-in-Videos/5abac7693229900cf80f722e878fbb119211fc1c/Subject%202/Fall.csv",
+   "verified": [
+    "pinned commit; GitHub compare d3edb5d...5abac76 changes only CSV/README"
+   ]
+  },
+  {
+   "bytes": 2991,
+   "file": "raw/gmdcsa24/labels-5abac76932/Subject 3/ADL.csv",
+   "sha256": "e98afe16fb80677a06b7dd19769611cfed13e59eb0f85a7668ae22baf15bc3c2",
+   "url": "https://raw.githubusercontent.com/ekramalam/GMDCSA24-A-Dataset-for-Human-Fall-Detection-in-Videos/5abac7693229900cf80f722e878fbb119211fc1c/Subject%203/ADL.csv",
+   "verified": [
+    "pinned commit; GitHub compare d3edb5d...5abac76 changes only CSV/README"
+   ]
+  },
+  {
+   "bytes": 2943,
+   "file": "raw/gmdcsa24/labels-5abac76932/Subject 3/Fall.csv",
+   "sha256": "02a9a5f5c5f0b178510f6e512cf200b8f8a626ecea5c61a1e713046d73046470",
+   "url": "https://raw.githubusercontent.com/ekramalam/GMDCSA24-A-Dataset-for-Human-Fall-Detection-in-Videos/5abac7693229900cf80f722e878fbb119211fc1c/Subject%203/Fall.csv",
+   "verified": [
+    "pinned commit; GitHub compare d3edb5d...5abac76 changes only CSV/README"
+   ]
+  },
+  {
+   "bytes": 3092,
+   "file": "raw/gmdcsa24/labels-5abac76932/Subject 4/ADL.csv",
+   "sha256": "9b9a4aef43725126d8f8d9cf04a393ba98dfea9f30554e6391cc0584ea661c2d",
+   "url": "https://raw.githubusercontent.com/ekramalam/GMDCSA24-A-Dataset-for-Human-Fall-Detection-in-Videos/5abac7693229900cf80f722e878fbb119211fc1c/Subject%204/ADL.csv",
+   "verified": [
+    "pinned commit; GitHub compare d3edb5d...5abac76 changes only CSV/README"
+   ]
+  },
+  {
+   "bytes": 2399,
+   "file": "raw/gmdcsa24/labels-5abac76932/Subject 4/Fall.csv",
+   "sha256": "d8cbc7f404dcf0cf674f18fa4c963a382aa64e7c93f2053194915bd0bdb5b4e5",
+   "url": "https://raw.githubusercontent.com/ekramalam/GMDCSA24-A-Dataset-for-Human-Fall-Detection-in-Videos/5abac7693229900cf80f722e878fbb119211fc1c/Subject%204/Fall.csv",
+   "verified": [
+    "pinned commit; GitHub compare d3edb5d...5abac76 changes only CSV/README"
+   ]
+  }
+ ],
+ "splits": {
+  "holdout_digest": "42ceb7616ace7115da767da5d0e48536fa46763af78aca74df6c541fec66629a",
+  "holdout_lock": "dataops/holdouts/fall-eval-caucafall-gmdcsa24-v1.json",
+  "policy": "by SUBJECT (dataops.splits.select_holdout, group key subject)"
+ },
+ "subsets": {},
+ "version": "v2.0"
+}
