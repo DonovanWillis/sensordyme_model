@@ -102,6 +102,9 @@ final class InterceptingTransport: BLETransport {
     }
 
     func authWrites() -> [String] { writes.filter { $0.0 == .auth }.compactMap(\.1) }
+    /// The proof-of-possession handshake alone, without the sd-bind-v1 `bind`
+    /// requests the app makes after each `proven` (pinned by their own checks).
+    func popWrites() -> [String] { authWrites().filter { $0 != "bind" } }
     func credentialWrites() -> Int { writes.filter { $0.0 == .credentials || ($0.0 == .auth && $0.1 == "creds") }.count }
 }
 

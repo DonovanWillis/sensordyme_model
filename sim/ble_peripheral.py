@@ -576,6 +576,10 @@ class DeviceSpec:
     reconfigure_window_s: float = 300.0
     device_key: Optional[str] = None
     claim_code: Optional[str] = None
+    #: The backend this device reports to (its cloud.base_url). None: a
+    #: Bluetooth-only device with no backend row, which answers `backend?`
+    #: with url null and `attest` with no_cloud_key, as a real one would.
+    backend_url: Optional[str] = None
     on_joined: Optional[Callable[[str], None]] = None
     transcript_path: Optional[Path] = None
     deployment: str = "development"
@@ -624,6 +628,22 @@ class SimBLEDevice:
 
         self.local_authority, _ = local_auth.build_authority(self.device_id, {}, state_dir / "local")
         self.service.local_authority = self.local_authority
+        # sd-bind-v1 / sd-claim-v1 (docs/PAIRING_BACKEND_BINDING.md), wired exactly
+        # as services/runtime.py does on the device: the backend it reports to, the
+        # id its uplink recorded (sim.device keeps it in <state>/data), and the key.
+        if spec.backend_url and spec.device_key:
+            from core.uplink import read_backend_binding
+
+            binding_file = state_dir / "backend_binding.json"
+            base_url = spec.backend_url.rstrip("/")
+
+            def _backend_info() -> dict:
+                binding = read_backend_binding(binding_file)
+                return {"url": base_url, "backend_id": binding["id"] if binding else None,
+                        "seen_at": binding["seen_at"] if binding else None}
+
+            self.service.backend_info = _backend_info
+            self.service.cloud_key = lambda: ident.device_key
         self._tcp: Optional[_Server] = None
         self._tcp_thread: Optional[threading.Thread] = None
 
@@ -734,7 +754,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         limits=Limits(challenge_ttl_s=args.challenge_ttl, proven_ttl_s=args.proven_ttl,
                       max_failures=args.max_failures, lockout_base_s=args.lockout_base),
         outcome_linger_s=args.outcome_linger, device_key=device_key, claim_code=claim_code,
-        on_joined=on_joined, transcript_path=Path(args.transcript) if args.transcript else None,
+        backend_url=args.backend if device_key else None, on_joined=on_joined, transcript_path=Path(args.transcript) if args.transcript else None,
     )
     device = SimBLEDevice(spec)
     port = device.start(host, args.port)

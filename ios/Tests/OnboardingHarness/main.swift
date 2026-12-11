@@ -316,7 +316,7 @@ func run() async throws {
         try await Task.sleep(nanoseconds: 1_500_000_000)
         try await sendAndWaitForJoin()
         evidence.check(joined(), "the device joined after a renewed handshake")
-        evidence.check(mitm.authWrites() == ["hello", "proof", "creds", "hello", "proof", "creds"],
+        evidence.check(mitm.popWrites() == ["hello", "proof", "creds", "hello", "proof", "creds"],
                        "creds refused as expired, then hello, proof, creds again", mitm.authWrites().joined(separator: ","))
 
     case "wrong-password":
@@ -333,7 +333,7 @@ func run() async throws {
         }
         try await sendAndWaitForJoin()
         evidence.check(joined(), "the right password then joins, over the same link")
-        evidence.check(mitm.authWrites() == ["hello", "proof", "creds", "hello", "proof", "creds"],
+        evidence.check(mitm.popWrites() == ["hello", "proof", "creds", "hello", "proof", "creds"],
                        "a fresh handshake carried the second attempt", mitm.authWrites().joined(separator: ","))
 
     default:
