@@ -1742,10 +1742,14 @@ _PAGE = """<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SensorDyme</title>
 <style>
-  :root { --bg:#f4f6fb; --card:#ffffff; --ink:#1c2333; --muted:#7a8299; --accent:#4c7dff;
-          --ok:#1fb970; --warn:#ff9f2e; --bad:#f4453f; --line:#e7eaf3; }
+  /* Text colours meet WCAG AA (4.5:1) on --bg and --card in both schemes
+     (tests/e2e: test_accessibility_basics). --muted was #7a8299 and the light
+     --accent #4c7dff: 3.4-3.8:1 for the small labels, times and mode chips. */
+  :root { --bg:#f4f6fb; --card:#ffffff; --ink:#1c2333; --muted:#5f6780; --accent:#2f5fd6;
+          --ok:#1fb970; --warn:#ff9f2e; --bad:#f4453f; --bad-ink:#b42318; --line:#e7eaf3; }
   @media (prefers-color-scheme: dark) {
-    :root { --bg:#12151d; --card:#1b202c; --ink:#eef1f8; --muted:#8b93a7; --line:#2a3040; }
+    :root { --bg:#12151d; --card:#1b202c; --ink:#eef1f8; --muted:#8b93a7; --accent:#4c7dff;
+            --bad-ink:#ff6b60; --line:#2a3040; }
   }
   * { box-sizing:border-box; margin:0; }
   body { background:var(--bg); color:var(--ink);
@@ -1782,15 +1786,23 @@ _PAGE = """<!DOCTYPE html>
   .ev b { font-weight:600; } .ev .sig { color:var(--muted); font-size:12px; display:block; }
   .counts { display:flex; flex-wrap:wrap; gap:6px; }
   .chip { background:var(--bg); border-radius:999px; padding:4px 10px; font-size:12.5px; }
+  /* A <button> does not inherit text colour: in the dark scheme the mode
+     buttons were black on #12151d (1.15:1), unreadable. */
+  button.chip { color:inherit; font-family:inherit; }
   .chip b { color:var(--accent); }
   .empty { color:var(--muted); font-size:13px; padding:14px 2px; }
+  .note { color:var(--muted); font-size:12.5px; margin-top:8px; }
+  .note:empty { display:none; }
+  .note.bad { color:var(--bad-ink); }
 </style></head><body><div class="wrap">
 <header><h1>SensorDyme</h1><div class="sub" id="sub">connecting…</div>
   <span class="status" id="status"><i></i><span id="statusText">Monitoring</span></span></header>
 <div class="grid">
   <div>
     <div class="card video">
-      <img id="cam" src="/stream" alt="live camera">
+      <!-- src is set by the script: a bare /stream here sent every load an
+           unauthenticated request (a 401) before the token was attached. -->
+      <img id="cam" alt="live camera">
     </div>
     <div class="card" style="margin-top:14px">
       <h2>Risk — last 6 minutes</h2>
@@ -1801,6 +1813,7 @@ _PAGE = """<!DOCTYPE html>
     <div class="card" id="modecard" style="display:none; margin-bottom:14px">
       <h2>Mode</h2>
       <div class="counts" id="modes"></div>
+      <div class="note" id="modeMsg" role="status" aria-live="polite"></div>
     </div>
     <div class="card">
       <h2>Session</h2>
@@ -1828,15 +1841,30 @@ _PAGE = """<!DOCTYPE html>
 // operator opens it. The MJPEG <img> gets it as a query parameter because an
 // <img> cannot set a header; every fetch gets it as a header, which keeps it
 // out of proxy logs and browser history for the calls that can manage it.
-const TOKEN = new URLSearchParams(location.search).get("token") || "";
+//
+// Then it is taken OUT of the address bar (history.replaceState), so it does
+// not sit in the browser's history, a bookmark or a screenshot of the page,
+// and kept for this tab only (sessionStorage, gone when the tab closes) so a
+// reload still works.
+const TOKEN_KEY = "sensordyme.dashboard.token";
+const URL_TOKEN = new URLSearchParams(location.search).get("token");
+let STORED_TOKEN = "";
+try { STORED_TOKEN = sessionStorage.getItem(TOKEN_KEY) || ""; } catch(e) {}
+const TOKEN = URL_TOKEN || STORED_TOKEN;
+if(URL_TOKEN !== null){
+  try { sessionStorage.setItem(TOKEN_KEY, URL_TOKEN); } catch(e) {}
+  const clean = new URL(location.href); clean.searchParams.delete("token");
+  history.replaceState(null, "", clean.pathname + clean.search + clean.hash);
+}
 function authFetch(url, opts){
   opts = opts || {};
   if(TOKEN){ opts.headers = Object.assign({}, opts.headers, {"X-Device-Token": TOKEN}); }
   return fetch(url, opts);
 }
-if(TOKEN){
+const NEEDS_TOKEN = "device token required: open this page as /?token=YOUR_TOKEN";
+{
   const cam = document.getElementById("cam");
-  if(cam) cam.src = "/stream?token=" + encodeURIComponent(TOKEN);
+  if(cam) cam.src = TOKEN ? "/stream?token=" + encodeURIComponent(TOKEN) : "/stream";
 }
 // Everything below that reaches innerHTML is escaped first. Event signals carry
 // rule descriptions, and those come from the AI rule interpreter: text a model
@@ -1846,7 +1874,11 @@ function esc(v){ return String(v == null ? "" : v).replace(/[&<>"']/g, ch => ESC
 function fmt(s){const m=Math.floor(s/60),h=Math.floor(m/60);return h?h+":"+String(m%60).padStart(2,"0")+":"+String(s%60).padStart(2,"0"):m+":"+String(s%60).padStart(2,"0");}
 async function tick(){
   try{
-    const s = await (await authFetch("/api/state")).json();
+    const r = await authFetch("/api/state");
+    // A refusal is not an outage: say what is missing instead of "reconnecting…".
+    if(r.status === 401){ document.getElementById("sub").textContent = NEEDS_TOKEN; return; }
+    if(!r.ok) throw new Error("HTTP " + r.status);
+    const s = await r.json();
     // M8.4: say why the picture is empty instead of leaving a frozen image.
     const cam = s.camera || {};
     document.getElementById("sub").textContent = s.module + (
@@ -1880,14 +1912,27 @@ async function loadModes(){
     if(!p.presets.length) return;
     const card = document.getElementById("modecard"); card.style.display = "block";
     document.getElementById("modes").innerHTML = p.presets.map(m=>
-      `<button class="chip" style="cursor:pointer;border:1px solid ${m.active?'var(--accent)':'var(--line)'};
+      `<button class="chip" aria-pressed="${m.active?'true':'false'}" style="cursor:pointer;border:1px solid ${m.active?'var(--accent)':'var(--line)'};
         ${m.active?'font-weight:700;color:var(--accent);':''}" title="${esc(m.description)}"
         data-name="${esc(m.name)}" onclick="setMode(this.dataset.name)">${esc(m.title)}</button>`).join("");
+    if(PENDING_MODE && p.presets.some(m => m.active && m.name === PENDING_MODE)){
+      PENDING_MODE = null; document.getElementById("modeMsg").textContent = "";
+    }
   }catch(e){}
 }
+let PENDING_MODE = null;
 async function setMode(name){
-  await authFetch("/api/preset", {method:"POST", headers:{"Content-Type":"application/json"},
-                              body:JSON.stringify({preset:name})});
+  // The device can refuse (409: the role forbids it; 400: unknown or invalid).
+  // That used to be dropped, so a refused click looked like nothing happened.
+  const msg = document.getElementById("modeMsg");
+  try{
+    const r = await authFetch("/api/preset", {method:"POST", headers:{"Content-Type":"application/json"},
+                                              body:JSON.stringify({preset:name})});
+    let j = {}; try { j = await r.json(); } catch(e) {}
+    PENDING_MODE = r.ok ? name : null;
+    msg.className = "note" + (r.ok ? "" : " bad");
+    msg.textContent = r.ok ? "switching…" : ("Not switched: " + (j.error || ("HTTP " + r.status)));
+  }catch(e){ msg.className = "note bad"; msg.textContent = "Not switched: no answer from the device"; }
   setTimeout(loadModes, 800);
 }
 tick(); setInterval(tick, 400); loadModes(); setInterval(loadModes, 5000);

@@ -473,3 +473,60 @@ jobs:
               -r requirements-dev.txt 2>&1 || true
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # ==========================================================================
+  # e2e — browser acceptance journeys: simulated device, real server, headless
+  # Chromium (tests/e2e/, `make test-e2e`). The device is the real runtime with
+  # the simulator's camera and scripted perception (never real footage); the
+  # backend is cloud/app.py on throwaway data; the browser is Playwright's
+  # headless Chromium. SD_E2E_REQUIRE=1 makes a missing browser an error, so
+  # this job cannot go green by skipping every journey.
+  # ==========================================================================
+  e2e:
+    name: browser e2e (Playwright, headless Chromium)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: |
+            requirements.txt
+            cloud/requirements.txt
+            requirements-dev.txt
+            requirements-e2e.txt
+
+      # cv2 links against libGL even on code paths that never open a window.
+      - name: Install headless OpenCV system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgl1 libglib2.0-0 libasound2-dev
+
+      - name: Create .venv and install dependencies
+        run: |
+          uv venv --python ${{ env.PYTHON_VERSION }} .venv
+          uv pip install --python .venv/bin/python \
+            -r requirements.txt -r cloud/requirements.txt -r requirements-dev.txt -r requirements-e2e.txt
+
+      # Headless shell only (no headed Chromium), plus its system libraries.
+      - name: Install headless Chromium for Playwright
+        run: .venv/bin/python -m playwright install --with-deps --only-shell chromium
+
+      - name: make test-e2e
+        env:
+          QT_QPA_PLATFORM: offscreen
+          SDL_AUDIODRIVER: dummy
+          MPLBACKEND: Agg
+          SD_E2E_REQUIRE: "1"
+        run: make test-e2e
+
+      - name: Upload traces of failed journeys
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: e2e-traces
+          path: data/e2e-results
+          retention-days: 14
+          if-no-files-found: ignore
