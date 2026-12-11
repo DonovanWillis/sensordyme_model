@@ -53,7 +53,11 @@ need_space() {  # need_space MB WHAT
   fi
 }
 need_space 1843 "this run"
-for port in 8787 8790 8797 8899; do
+# UITEST_APP_PORT moves the app-facing backend off 8787 (e.g. when a real
+# SensorDyme backend already runs there); the build is then pointed at it via
+# SENSORDYME_API_BASE_URL, so nothing on 8787 is touched.
+APP_PORT="${UITEST_APP_PORT:-8787}"
+for port in "$APP_PORT" 8790 8797 8899; do
   if lsof -nP -iTCP:$port -sTCP:LISTEN >/dev/null 2>&1; then echo "port $port is in use"; exit 3; fi
 done
 
@@ -77,7 +81,7 @@ echo "== backend + virtual device + fault proxy"
 # Each test asks for its own fresh backend (POST /fresh); this one only has to
 # be there for the controller to answer.
 STACK="$(mktemp -d "${TMPDIR:-/tmp}/sd-uitest-stack.XXXXXX")"
-"$PY" scripts/sim/uitest_control.py --work "$STACK" --python "$PY" --simulator "$SIM" >"$OUT/control.out" 2>&1 &
+"$PY" scripts/sim/uitest_control.py --work "$STACK" --python "$PY" --simulator "$SIM" --app-port "$APP_PORT" >"$OUT/control.out" 2>&1 &
 CTL=$!
 for _ in $(seq 120); do curl -sf http://127.0.0.1:8790/state >/dev/null && break; sleep 0.5; done
 curl -sf http://127.0.0.1:8790/state >/dev/null || { cat "$OUT/control.out"; exit 1; }
@@ -89,6 +93,7 @@ xcrun simctl bootstatus "$SIM" -b >/dev/null
 DEST=(-destination "id=$SIM")
 COMMON=(-project ios/SensorDyme.xcodeproj -scheme SensorDyme "${DEST[@]}" -derivedDataPath "$OUT/dd"
         CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM=)
+if [ "$APP_PORT" != 8787 ]; then COMMON+=(SENSORDYME_API_BASE_URL="http://localhost:$APP_PORT"); fi
 if [ "${REUSE_BUILD:-0}" = 1 ] && ls "$OUT"/dd/Build/Products/*.xctestrun >/dev/null 2>&1; then
   echo "   (reusing the build in $OUT/dd)"
 else

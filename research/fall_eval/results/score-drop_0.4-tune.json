@@ -1,6 +1,7 @@
 {
  "variant": "drop_0.4",
  "split": "tune",
+ "caucafall_fps": "container (20)",
  "pooled": {
   "fall_videos": 67,
   "detected": 38,
