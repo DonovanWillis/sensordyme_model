@@ -446,7 +446,10 @@ private struct SDButtonBody: View {
                 RoundedRectangle(cornerRadius: SD.Radius.md, style: .continuous)
                     .strokeBorder(borderColor, lineWidth: 1)
             )
-            .opacity(isEnabled ? (configuration.isPressed ? 0.78 : 1) : 0.4)
+            // A disabled outlined key often states something ("Running on
+            // Demo Unit"), so it stays readable (about 6:1); a disabled
+            // primary dims further, so it never reads as the next step.
+            .opacity(isEnabled ? (configuration.isPressed ? 0.78 : 1) : (kind == .secondary ? 0.6 : 0.4))
             .scaleEffect(configuration.isPressed ? 0.985 : 1)
             .sdAnimation(SD.Motion.quick, value: configuration.isPressed)
             .contentShape(Rectangle())

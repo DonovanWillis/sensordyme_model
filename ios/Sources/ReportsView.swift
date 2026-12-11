@@ -140,7 +140,9 @@ struct ReportsView: View {
             .accessibilityLabel("Activity score \(report.safetyScore) out of 100, an estimate")
 
             VStack(alignment: .leading, spacing: SD.Space.xxs) {
-                HStack(spacing: SD.Space.xs) {
+                (dynamicTypeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: SD.Space.xxs))
+                    : AnyLayout(HStackLayout(spacing: SD.Space.xs))) {
                     Text("Activity score")
                         .font(SD.Typography.headline)
                         .foregroundStyle(SD.Colors.textPrimary)
