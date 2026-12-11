@@ -1,0 +1,108 @@
+{
+ "model": "damo_yolo_tinynasl20_t_coco80 float ONNX",
+ "sha256": "02d7ef7f35da6abfecdf2e04505b560451eb2dd9eff1cf335ab8e5370c126657",
+ "runtime": "onnxruntime 1.32.0 CPUExecutionProvider",
+ "machine": {
+  "platform": "macOS-26.6.2-arm64-arm-64bit",
+  "machine": "arm64",
+  "python": "3.11.15",
+  "cpu_count": 10,
+  "cpu": "Apple M5",
+  "ram_gb": 16.0
+ },
+ "dataset": "first N product-usable COCO val2017 images (by id)",
+ "timed": "device preprocess + forward + device legacy decode at conf 0.25",
+ "runs": [
+  {
+   "threads": 1,
+   "images": 200,
+   "inference_ms": {
+    "n": 200,
+    "mean": 34.64,
+    "p50": 33.93,
+    "p95": 39.83,
+    "max": 42.89
+   },
+   "total_ms": {
+    "n": 200,
+    "mean": 35.58,
+    "p50": 34.87,
+    "p95": 40.94,
+    "max": 44.84
+   },
+   "peak_rss_mb_incl_decoded_frames": 465.5,
+   "rss_mb_after_model_load_incl_frames": 322.5,
+   "load_average_before": [
+    16.3,
+    15.8,
+    13.8
+   ],
+   "load_average_after": [
+    15.2,
+    15.6,
+    13.7
+   ]
+  },
+  {
+   "threads": 4,
+   "images": 200,
+   "inference_ms": {
+    "n": 200,
+    "mean": 32.53,
+    "p50": 31.22,
+    "p95": 42.31,
+    "max": 53.03
+   },
+   "total_ms": {
+    "n": 200,
+    "mean": 33.6,
+    "p50": 32.21,
+    "p95": 43.63,
+    "max": 54.65
+   },
+   "peak_rss_mb_incl_decoded_frames": 472.4,
+   "rss_mb_after_model_load_incl_frames": 324.8,
+   "load_average_before": [
+    15.2,
+    15.6,
+    13.7
+   ],
+   "load_average_after": [
+    13.6,
+    15.2,
+    13.6
+   ]
+  },
+  {
+   "threads": "ort-default",
+   "images": 200,
+   "inference_ms": {
+    "n": 200,
+    "mean": 34.08,
+    "p50": 33.07,
+    "p95": 43.89,
+    "max": 60.68
+   },
+   "total_ms": {
+    "n": 200,
+    "mean": 35.4,
+    "p50": 34.37,
+    "p95": 45.87,
+    "max": 65.33
+   },
+   "peak_rss_mb_incl_decoded_frames": 478.5,
+   "rss_mb_after_model_load_incl_frames": 323.2,
+   "load_average_before": [
+    13.6,
+    15.2,
+    13.6
+   ],
+   "load_average_after": [
+    13.3,
+    15.1,
+    13.6
+   ]
+  }
+ ],
+ "not": "not Pi CPU, not Hailo-8L"
+}
