@@ -1,0 +1,169 @@
+diff --git a/modules/fall_detection.py b/modules/fall_detection.py
+index bc6bb5e..143e1b8 100755
+--- a/modules/fall_detection.py
++++ b/modules/fall_detection.py
+@@ -105,6 +105,22 @@ _PERSON_PRESENCE_CONFIDENCE = 0.9
+ _STANDING_CANCEL_MIN_CONFIDENCE = 0.7
+ 
+ 
++def _torso_length(landmarks, aspect: float) -> Optional[float]:
++    """Shoulder-midpoint to hip-midpoint distance in frame heights (visible landmarks only)."""
++    def mid(indices: list[int]) -> Optional[tuple[float, float]]:
++        pts = [(landmarks[i].x, landmarks[i].y) for i in indices
++               if getattr(landmarks[i], "visibility", 1.0) >= _MIN_TORSO_LANDMARK_VISIBILITY]
++        if not pts:
++            return None
++        return (sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts))
++
++    shoulders, hips = mid(SHOULDER_LANDMARKS), mid(HIP_LANDMARKS)
++    if shoulders is None or hips is None:
++        return None
++    length = math.hypot((hips[0] - shoulders[0]) * aspect, hips[1] - shoulders[1])
++    return length if length > 1e-3 else None
++
++
+ @register_module("fall_detection")
+ class FallDetectionModule(VisionModule):
+     """Fires a fall event on a rapid vertical drop of hip/shoulder height followed by stillness."""
+@@ -157,6 +173,20 @@ class FallDetectionModule(VisionModule):
+         # (an observed LYING_DOWN posture). Backdated to the pending start so
+         # a drop that is never followed by a down reading still expires.
+         self._fall_pending_evidence_at: Optional[float] = None
++        # Third way into "pending" (0 = off): a SUSTAINED upright reading
++        # (standing or sitting for at least fall_transition_min_upright_s)
++        # followed by a LYING_DOWN reading within fall_transition_entry_s,
++        # with no drop velocity required. See _transition_entry().
++        self._transition_entry_s = float(config.get("fall_transition_entry_s", 0.0))
++        self._transition_min_upright_s = float(config.get("fall_transition_min_upright_s", 0.5))
++        self._upright_run_start: Optional[float] = None
++        self._upright_run_s = 0.0
++        self._fall_via_transition = False
++        # Drop velocity in TORSO LENGTHS per second (0 = off), an alternative
++        # to drop_velocity_threshold's frame heights per second that does not
++        # depend on how far the person is from the camera. See _torso_scaled_drop().
++        self._drop_velocity_torso_threshold = float(config.get("drop_velocity_torso_threshold", 0.0))
++        self._upright_torso_len: Optional[float] = None
+         self._fall_engine = EventEngine({})
+         self._fall_engine.add_rule(RuleSpec(
+             detection="fall", severity="critical",
+@@ -339,6 +369,7 @@ class FallDetectionModule(VisionModule):
+             self._prev_y = None
+             self._prev_t = None
+             self._torso_history.clear()
++            self._upright_run_start = None
+             for watch in self._boundary_watch.values():
+                 watch.update(None, now)
+             # Deliberately NOT resetting _fall_pending_since/_still_since here:
+@@ -395,6 +426,14 @@ class FallDetectionModule(VisionModule):
+         self._last_hip_y = posture.hip_height(landmarks)
+         if self._last_posture.label in (posture.STANDING, posture.SITTING):
+             self._last_upright_at = now
++            if self._upright_run_start is None:
++                self._upright_run_start = now
++            self._upright_run_s = now - self._upright_run_start
++            torso_len = _torso_length(landmarks, aspect)
++            if torso_len is not None:
++                self._upright_torso_len = torso_len
++        else:
++            self._upright_run_start = None
+ 
+         # Visibility-gated drop velocity: an average built from a landmark
+         # MediaPipe is guessing at (low visibility) is not evidence, and
+@@ -438,11 +477,12 @@ class FallDetectionModule(VisionModule):
+ 
+         # --- entering "pending": two independent ways in, see module docstring.
+         pending_opened_this_frame = False
+-        if velocity > self._drop_velocity_threshold * h:
++        if velocity > self._drop_velocity_threshold * h or self._torso_scaled_drop(velocity, h):
+             self._fall_pending_since = now
+             self._fall_pending_evidence_at = now
+             self._still_since = None
+             self._fall_via_recovery = False
++            self._fall_via_transition = False
+             self._last_drop_velocity = velocity
+             pending_opened_this_frame = True
+         elif (
+@@ -462,6 +502,18 @@ class FallDetectionModule(VisionModule):
+             self._fall_pending_evidence_at = now
+             self._still_since = now
+             self._fall_via_recovery = True
++            self._fall_via_transition = False
++            self._last_drop_velocity = 0.0
++            pending_opened_this_frame = True
++        elif self._transition_entry(now):
++            # Inferred, not measured: same 0.55 confidence base as the
++            # recovery path (_compute_fall_confidence), so a confirmed fall
++            # still clears notify's 0.55 priority floor exactly as before.
++            self._fall_pending_since = self._last_upright_at
++            self._fall_pending_evidence_at = now
++            self._still_since = None
++            self._fall_via_recovery = True
++            self._fall_via_transition = True
+             self._last_drop_velocity = 0.0
+             pending_opened_this_frame = True
+ 
+@@ -687,6 +739,43 @@ class FallDetectionModule(VisionModule):
+                 ))
+         return events
+ 
++    def _torso_scaled_drop(self, velocity: float, h: float) -> bool:
++        """The same measured drop, but in torso lengths/s of the last upright reading.
++
++        drop_velocity_threshold is in frame heights/s, so whether a fall crosses
++        it depends on camera distance: a person ~1/6 of the frame tall (a camera
++        high in a room corner) drops at 0.3-0.6 frame heights/s and never
++        crosses 0.6, while someone filling the frame crosses it standing up
++        briskly. A torso-length unit is the same for both. Off (0) by default.
++        """
++        if self._drop_velocity_torso_threshold <= 0 or not self._upright_torso_len:
++            return False
++        return velocity > self._drop_velocity_torso_threshold * self._upright_torso_len * h
++
++    def _transition_entry(self, now: float) -> bool:
++        """Upright -> lying fast enough to be a fall, measured without a drop velocity.
++
++        Why a third entry: with the camera high in a room corner (where a home
++        camera goes) a person is ~1/6 of the frame tall, so a real fall moves the
++        torso centre 0.3-0.6 frame heights per second -- under the 0.6
++        drop_velocity_threshold -- while a hop moves it faster. Measured on
++        CAUCAFall/GMDCSA-24 tuning subjects (docs/research/FALL_EVAL_CAUCAFALL.md):
++        most missed falls had no velocity entry at all, yet read LYING_DOWN within
++        a second of a sustained upright reading. Requiring the upright reading to
++        have lasted fall_transition_min_upright_s keeps a lying person whose
++        posture flickers to "sitting" for a frame from re-arming. Confirmation is
++        unchanged: lying AND still for stillness_duration_s, through EventEngine.
++        """
++        return (
++            self._transition_entry_s > 0
++            and self._fall_pending_since is None
++            and self._last_posture is not None
++            and self._last_posture.label == posture.LYING_DOWN
++            and self._last_upright_at is not None
++            and now - self._last_upright_at <= self._transition_entry_s
++            and self._upright_run_s >= self._transition_min_upright_s
++        )
++
+     def _compute_fall_confidence(self, h: float) -> float:
+         """How strongly the evidence for an in-progress fall supports it.
+ 
+@@ -715,7 +804,10 @@ class FallDetectionModule(VisionModule):
+         events: list[Event] = []
+         for tr in transitions:
+             if tr.state == CONFIRMED:
+-                trigger = "tracking-loss recovery" if self._fall_via_recovery else "measured rapid drop"
++                trigger = (
++                    "posture transition" if self._fall_via_transition
++                    else "tracking-loss recovery" if self._fall_via_recovery else "measured rapid drop"
++                )
+                 posture_label = self._last_posture.label if self._last_posture else "unknown"
+                 events.append(Event.now(
+                     "fall", tr.duration_s, tr.confidence, self.name,
+@@ -884,6 +976,8 @@ class FallDetectionModule(VisionModule):
+         now = time.monotonic()
+         if self._fall_pending_since is None:
+             trigger = "none"
++        elif self._fall_via_transition:
++            trigger = "posture_transition"
+         elif self._fall_via_recovery:
+             trigger = "tracking_loss_recovery"
+         else:

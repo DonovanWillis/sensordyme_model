@@ -123,12 +123,13 @@ def _head_size(url: str, timeout: float) -> Optional[int]:
 def fetch(url: str, dest: Path, *, guard: SpaceGuard, sha256: Optional[str] = None, md5: Optional[str] = None,
           sha1: Optional[str] = None, extract_factor: float = 0.0, processing_bytes: int = 0,
           check_every: int = 256 << 20, timeout: float = 60.0, tries: int = 5,
-          opener: Callable = urllib.request.urlopen) -> dict:
+          opener: Callable = urllib.request.urlopen, part_name: Optional[str] = None) -> dict:
     """Download ``url`` to ``dest`` (resumable, verified, space-guarded). Returns a record.
 
     ``extract_factor`` x the download size is added to the projected peak (1.0 for
     a zip of JPEGs, which do not compress); ``processing_bytes`` is anything else
-    the job will write afterwards.
+    the job will write afterwards. ``part_name`` names the in-flight file when
+    several sources share a basename (concurrent downloads must not share a .part).
     """
     if not url.startswith(("https://", "http://")):
         raise ValueError(f"only http(s) sources are fetched, not {url.split(':', 1)[0]!r}")
@@ -143,7 +144,7 @@ def fetch(url: str, dest: Path, *, guard: SpaceGuard, sha256: Optional[str] = No
         return record
     part_dir = paths.sub("downloads")
     part_dir.mkdir(parents=True, exist_ok=True)
-    part = part_dir / (dest.name + ".part")
+    part = part_dir / ((part_name or dest.name) + ".part")
     have = part.stat().st_size if part.exists() else 0
     total = _head_size(url, timeout)
     remaining = (total - have) if total else 0
