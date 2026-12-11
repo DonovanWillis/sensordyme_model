@@ -37,6 +37,14 @@ pytest-timeout==2.4.0
 # so module-level fixtures and fakes stay where they were written to run.
 pytest-xdist==3.8.0
 
+# Property-based tests (tests/test_property_*.py): generated inputs against the
+# invariants of pure logic -- the notification gate, priority classification,
+# config and auth-header parsers. Each test sets a modest max_examples and a
+# deadline so the suite stays fast, and database=None so failing examples are
+# not replayed from a local store (CI and laptops see the same runs). Hypothesis
+# still keeps a small cache in .hypothesis/, which is git-ignored.
+hypothesis==6.170.43
+
 # --- Lint / format ------------------------------------------------------------
 # Rule set is pinned in ruff.toml. Ruff adds and reclassifies rules in every
 # minor release, so the version pin is part of the rule-set pin.

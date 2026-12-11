@@ -105,7 +105,10 @@ Each owned device is **released**:
 * the owner's configuration is cleared (areas, AI rules and drafts, instructions,
   pending commands, the stored monitoring report);
 * its name is reset;
-* camera-only is set explicitly off.
+* camera-only is set explicitly off;
+* every phone it trusts for local access is revoked (relayed to the device as a
+  signed command on its next uplink), and the account's phone names and public keys
+  are cleared from the backend.
 
 The device can then be claimed again, and a new owner sees none of the old history.
 

@@ -253,9 +253,10 @@ Schema `sd-local-events/1`, from `core/local_events.py`:
 * **Unauthenticated hello.** A LAN host can flood it and evict challenges (a
   nuisance DoS). It learns only the device id (already in Bonjour) and a
   fingerprint.
-* **Ownership transfer** clears phones only through a claim (§4.2 item 7) or
+* **Ownership transfer** clears phones only through a claim (§4.2 item 7),
+  the previous owner deleting their account, or
   `scripts/local_clients.py revoke-all`. A device moved between accounts
-  without either keeps trusting the old phones.
+  without any of these keeps trusting the old phones.
 * **The legacy token** remains a shared credential while it is set. Removing
   it from `config.yaml` once every phone has enrolled is the owner's choice.
 
