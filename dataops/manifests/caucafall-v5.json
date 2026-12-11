@@ -1,0 +1,58 @@
+{
+ "annotation_format": "per-frame YOLO txt (class id -> folder classes.txt: fall / no-fall) + one .avi per subject/activity folder; 10 subjects x 10 activities; 23 fps IR camera (day/night)",
+ "attribution": "Eraso, Jose Camilo; Munoz, Elena; Munoz, Mariela; Pinto, Jesus (2025), \"Dataset CAUCAFall\", Mendeley Data, V5, doi: 10.17632/7w7fccy7ky.5. Licensed CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changes: videos and per-frame labels only; frames resized for evaluation; no images redistributed.",
+ "class_mapping": {
+  "activities": [
+   "backward",
+   "forward",
+   "from_sitting",
+   "hop",
+   "kneel",
+   "left",
+   "pick_up_object",
+   "right",
+   "sit_down",
+   "walk"
+  ],
+  "rule": "video-level kind from folder name; fall onset = first frame labelled fall"
+ },
+ "files": {
+  "bytes": 135921547,
+  "count": 20201,
+  "list": "manifests/caucafall-v5.files.jsonl",
+  "list_sha256": "0bdfb8d5c95f7f785d4092045cb7a35970fd187f9ff608e70eae2dc7d397b0ba"
+ },
+ "licence": {
+  "annotations": "CC BY 4.0 (Creative Commons Attribution 4.0 International)",
+  "class": "commercial_training",
+  "commercial_use": "yes",
+  "media": "CC BY 4.0",
+  "source_of_verdict": "Mendeley Data public API data_licence field for version 5 (publish_date 2025-03-18), read 2026-12-11",
+  "terms_url": "http://creativecommons.org/licenses/by/4.0",
+  "warranty": "staged falls by consenting adult actors; identifiable people: no frames or faces published from this repo"
+ },
+ "name": "caucafall",
+ "notes": "100 videos, 10 subjects, 50 falls; per-video labels in research/fall_eval/results/videos.json",
+ "retrieved_at": "2026-12-11",
+ "schema": "sensordyme.dataset/1",
+ "sources": [
+  {
+   "bytes": 8326349365,
+   "file": "7w7fccy7ky-5.zip",
+   "sha256": "44b67468167fad2565edd51056bb1a2b62110ea165221ffd3ea8dbe03a181ee0",
+   "url": "https://data.mendeley.com/public-api/zip/7w7fccy7ky/download/5",
+   "verified": [
+    "every extracted file's sha256 equals the per-file sha256 published by the Mendeley Data public API (data.mendeley.com/public-api/datasets/7w7fccy7ky)"
+   ]
+  }
+ ],
+ "splits": {
+  "holdout_digest": "42ceb7616ace7115da767da5d0e48536fa46763af78aca74df6c541fec66629a",
+  "holdout_lock": "dataops/holdouts/fall-eval-caucafall-gmdcsa24-v1.json",
+  "policy": "by SUBJECT (dataops.splits.select_holdout, group key subject)"
+ },
+ "subsets": {
+  "extracted": "avi + txt labels + classes.txt + Dataset details.xlsx + Figure6; the ~8 GB of per-frame PNGs stay inside the zip (they duplicate the videos)"
+ },
+ "version": "v5"
+}

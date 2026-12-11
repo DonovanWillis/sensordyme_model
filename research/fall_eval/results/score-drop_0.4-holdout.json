@@ -1,0 +1,406 @@
+{
+ "variant": "drop_0.4",
+ "split": "holdout",
+ "pooled": {
+  "fall_videos": 62,
+  "detected": 32,
+  "sensitivity": 0.516,
+  "sensitivity_ci95": [
+   0.394,
+   0.636
+  ],
+  "missed_rate": 0.484,
+  "censored_misses": 1,
+  "latency_s": {
+   "n": 32,
+   "p50": 2.688,
+   "p90": 3.52,
+   "min": 1.65,
+   "max": 7.65
+  },
+  "per_fall_type": {
+   "backward": {
+    "n": 16,
+    "detected": 9,
+    "sensitivity": 0.562
+   },
+   "forward": {
+    "n": 18,
+    "detected": 8,
+    "sensitivity": 0.444
+   },
+   "from_sitting": {
+    "n": 4,
+    "detected": 1,
+    "sensitivity": 0.25
+   },
+   "left": {
+    "n": 4,
+    "detected": 3,
+    "sensitivity": 0.75
+   },
+   "right": {
+    "n": 4,
+    "detected": 2,
+    "sensitivity": 0.5
+   },
+   "sideways": {
+    "n": 15,
+    "detected": 9,
+    "sensitivity": 0.6
+   },
+   "unspecified": {
+    "n": 1,
+    "detected": 0,
+    "sensitivity": 0.0
+   }
+  },
+  "adl_videos": 63,
+  "adl_hours": 0.1772,
+  "adl_false_alarms": 5,
+  "adl_fp_per_hour": 28.22,
+  "adl_fp_per_hour_ci95": [
+   9.1,
+   65.86
+  ],
+  "adl_videos_with_alarm": 5,
+  "per_adl_type": {
+   "exercise": {
+    "n": 7,
+    "videos_with_alarm": 2,
+    "false_alarms": 2
+   },
+   "hop": {
+    "n": 4,
+    "videos_with_alarm": 0,
+    "false_alarms": 0
+   },
+   "kneel": {
+    "n": 4,
+    "videos_with_alarm": 0,
+    "false_alarms": 0
+   },
+   "lying_down": {
+    "n": 7,
+    "videos_with_alarm": 2,
+    "false_alarms": 2
+   },
+   "pick_up_object": {
+    "n": 12,
+    "videos_with_alarm": 0,
+    "false_alarms": 0
+   },
+   "sit_down": {
+    "n": 20,
+    "videos_with_alarm": 1,
+    "false_alarms": 1
+   },
+   "walk": {
+    "n": 4,
+    "videos_with_alarm": 0,
+    "false_alarms": 0
+   },
+   "walk_stand": {
+    "n": 5,
+    "videos_with_alarm": 0,
+    "false_alarms": 0
+   }
+  },
+  "pre_onset_hours": 0.0347,
+  "pre_onset_false_alarms": 0
+ },
+ "per_dataset": {
+  "caucafall": {
+   "fall_videos": 20,
+   "detected": 8,
+   "sensitivity": 0.4,
+   "sensitivity_ci95": [
+    0.219,
+    0.613
+   ],
+   "missed_rate": 0.6,
+   "censored_misses": 0,
+   "latency_s": {
+    "n": 8,
+    "p50": 2.0,
+    "p90": 4.045,
+    "min": 1.65,
+    "max": 7.65
+   },
+   "per_fall_type": {
+    "backward": {
+     "n": 4,
+     "detected": 2,
+     "sensitivity": 0.5
+    },
+    "forward": {
+     "n": 4,
+     "detected": 0,
+     "sensitivity": 0.0
+    },
+    "from_sitting": {
+     "n": 4,
+     "detected": 1,
+     "sensitivity": 0.25
+    },
+    "left": {
+     "n": 4,
+     "detected": 3,
+     "sensitivity": 0.75
+    },
+    "right": {
+     "n": 4,
+     "detected": 2,
+     "sensitivity": 0.5
+    }
+   },
+   "adl_videos": 20,
+   "adl_hours": 0.0557,
+   "adl_false_alarms": 0,
+   "adl_fp_per_hour": 0.0,
+   "adl_fp_per_hour_ci95": [
+    0.0,
+    65.89
+   ],
+   "adl_videos_with_alarm": 0,
+   "per_adl_type": {
+    "hop": {
+     "n": 4,
+     "videos_with_alarm": 0,
+     "false_alarms": 0
+    },
+    "kneel": {
+     "n": 4,
+     "videos_with_alarm": 0,
+     "false_alarms": 0
+    },
+    "pick_up_object": {
+     "n": 4,
+     "videos_with_alarm": 0,
+     "false_alarms": 0
+    },
+    "sit_down": {
+     "n": 4,
+     "videos_with_alarm": 0,
+     "false_alarms": 0
+    },
+    "walk": {
+     "n": 4,
+     "videos_with_alarm": 0,
+     "false_alarms": 0
+    }
+   },
+   "pre_onset_hours": 0.0118,
+   "pre_onset_false_alarms": 0
+  },
+  "gmdcsa24": {
+   "fall_videos": 42,
+   "detected": 24,
+   "sensitivity": 0.571,
+   "sensitivity_ci95": [
+    0.422,
+    0.709
+   ],
+   "missed_rate": 0.429,
+   "censored_misses": 1,
+   "latency_s": {
+    "n": 24,
+    "p50": 2.777,
+    "p90": 3.507,
+    "min": 1.725,
+    "max": 4.427
+   },
+   "per_fall_type": {
+    "backward": {
+     "n": 12,
+     "detected": 7,
+     "sensitivity": 0.583
+    },
+    "forward": {
+     "n": 14,
+     "detected": 8,
+     "sensitivity": 0.571
+    },
+    "sideways": {
+     "n": 15,
+     "detected": 9,
+     "sensitivity": 0.6
+    },
+    "unspecified": {
+     "n": 1,
+     "detected": 0,
+     "sensitivity": 0.0
+    }
+   },
+   "adl_videos": 43,
+   "adl_hours": 0.1215,
+   "adl_false_alarms": 5,
+   "adl_fp_per_hour": 41.15,
+   "adl_fp_per_hour_ci95": [
+    13.26,
+    96.03
+   ],
+   "adl_videos_with_alarm": 5,
+   "per_adl_type": {
+    "exercise": {
+     "n": 7,
+     "videos_with_alarm": 2,
+     "false_alarms": 2
+    },
+    "lying_down": {
+     "n": 7,
+     "videos_with_alarm": 2,
+     "false_alarms": 2
+    },
+    "pick_up_object": {
+     "n": 8,
+     "videos_with_alarm": 0,
+     "false_alarms": 0
+    },
+    "sit_down": {
+     "n": 16,
+     "videos_with_alarm": 1,
+     "false_alarms": 1
+    },
+    "walk_stand": {
+     "n": 5,
+     "videos_with_alarm": 0,
+     "false_alarms": 0
+    }
+   },
+   "pre_onset_hours": 0.0229,
+   "pre_onset_false_alarms": 0
+  }
+ },
+ "confusion": {
+  "adl:exercise": {
+   "alerted": 2,
+   "not_alerted": 5
+  },
+  "adl:hop": {
+   "alerted": 0,
+   "not_alerted": 4
+  },
+  "adl:kneel": {
+   "alerted": 0,
+   "not_alerted": 4
+  },
+  "adl:lying_down": {
+   "alerted": 2,
+   "not_alerted": 5
+  },
+  "adl:pick_up_object": {
+   "alerted": 0,
+   "not_alerted": 12
+  },
+  "adl:sit_down": {
+   "alerted": 1,
+   "not_alerted": 19
+  },
+  "adl:walk": {
+   "alerted": 0,
+   "not_alerted": 4
+  },
+  "adl:walk_stand": {
+   "alerted": 0,
+   "not_alerted": 5
+  },
+  "fall:backward": {
+   "alerted": 9,
+   "not_alerted": 7
+  },
+  "fall:forward": {
+   "alerted": 8,
+   "not_alerted": 10
+  },
+  "fall:from_sitting": {
+   "alerted": 1,
+   "not_alerted": 3
+  },
+  "fall:left": {
+   "alerted": 3,
+   "not_alerted": 1
+  },
+  "fall:right": {
+   "alerted": 2,
+   "not_alerted": 2
+  },
+  "fall:sideways": {
+   "alerted": 9,
+   "not_alerted": 6
+  },
+  "fall:unspecified": {
+   "alerted": 0,
+   "not_alerted": 1
+  }
+ },
+ "pose_detection_rate_mean_per_video": {
+  "caucafall:adl": 0.859,
+  "caucafall:fall": 0.908,
+  "gmdcsa24:adl": 0.982,
+  "gmdcsa24:fall": 0.943,
+  "lighting:artificial": 0.901,
+  "lighting:day": 0.975,
+  "lighting:day_lights_off": 0.963,
+  "lighting:natural": 0.866,
+  "lighting:night": 0.92
+ },
+ "per_lighting": {
+  "caucafall:artificial": {
+   "fall_videos": 10,
+   "detected": 5,
+   "adl_videos": 10,
+   "adl_false_alarms": 0,
+   "pose_rate_mean": 0.901
+  },
+  "caucafall:natural": {
+   "fall_videos": 10,
+   "detected": 3,
+   "adl_videos": 10,
+   "adl_false_alarms": 0,
+   "pose_rate_mean": 0.866
+  },
+  "gmdcsa24:day": {
+   "fall_videos": 31,
+   "detected": 18,
+   "adl_videos": 21,
+   "adl_false_alarms": 2,
+   "pose_rate_mean": 0.975
+  },
+  "gmdcsa24:day_lights_off": {
+   "fall_videos": 6,
+   "detected": 3,
+   "adl_videos": 12,
+   "adl_false_alarms": 1,
+   "pose_rate_mean": 0.963
+  },
+  "gmdcsa24:night": {
+   "fall_videos": 5,
+   "detected": 3,
+   "adl_videos": 10,
+   "adl_false_alarms": 2,
+   "pose_rate_mean": 0.92
+  }
+ },
+ "image_level_caucafall": {
+  "labelled_frames": 7898,
+  "fall_frames": 2642,
+  "pose_detection_rate": 0.884,
+  "posture_lying_vs_fall_label": {
+   "recall": 0.525,
+   "precision": 0.919,
+   "false_positive_rate": 0.0234
+  },
+  "fall_active_vs_fall_label": {
+   "recall": 0.269,
+   "precision": 1.0,
+   "false_positive_rate": 0.0
+  }
+ },
+ "fall_event_confidence": {
+  "n": 37,
+  "min": 0.696,
+  "max": 0.983,
+  "below_priority_0.55": 0
+ }
+}
