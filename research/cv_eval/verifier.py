@@ -150,8 +150,24 @@ def main(argv: list[str] | None = None) -> None:
             "precision_change": t["pooled"]["precision"] - b["pooled"]["precision"],
             "boxes_sent_to_verifier_on_test": n_reviewed,
             "images_on_test": len(test), "per_class_test": per_class}
+    # The control: does simply RAISING the detector threshold buy the same precision for less recall?
+    control = []
+    for thr in np.round(np.arange(0.25, 0.80, 0.025), 3):
+        o = pooled_op(gt, [r for r in det if r["score"] >= thr], cat_ids, 0.0, test)["pooled"]
+        control.append({"threshold": float(thr), "precision": o["precision"], "recall": o["recall"],
+                        "tp": o["tp"], "fp": o["fp"]})
+    report["threshold_only_on_test"] = control
+    for c in report["chosen"].values():
+        if c:
+            same = [x for x in control if x["precision"] is not None and x["precision"] >= c["test"]["precision"]]
+            best = max(same, key=lambda x: x["recall"], default=None)
+            c["threshold_only_at_same_precision"] = best
+            c["recall_advantage_over_threshold_only"] = None if best is None else c["test"]["recall"] - best["recall"]
     cm.write_json(a.out, report)
     print("baseline test", base_test["pooled"])
+    for c in report["chosen"].values():
+        if c:
+            print("threshold-only at same precision:", c["threshold_only_at_same_precision"])
     for kind, c in report["chosen"].items():
         if c:
             print(kind, "band", c["band"], "tau", c["tau"], "test", c["test"], "fp_removed", c["fp_removed"],

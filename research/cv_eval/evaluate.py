@@ -73,7 +73,9 @@ def pycoco_per_class(gt_path: Path, results: list[dict], cat_ids: Sequence[int],
 
 
 def evaluate(dataset: str, results: list[dict], class_names: Optional[Sequence[str]] = None,
-             thresholds: Sequence[float] = OPERATING_THRESHOLDS, with_pycoco: bool = True) -> dict:
+             thresholds: Sequence[float] = OPERATING_THRESHOLDS, with_pycoco: bool = True,
+             only_images: Optional[Sequence[int]] = None) -> dict:
+    """``only_images``: the images the model was actually run on (a subset run)."""
     if dataset == "coco":
         gt_path = cm.coco_gt("instances")
     else:
@@ -86,6 +88,12 @@ def evaluate(dataset: str, results: list[dict], class_names: Optional[Sequence[s
             [n for n in id_of if not n.startswith("extra:")]
     cat_ids = [id_of[n] for n in class_names if n in id_of]
     per_class_imgs = cm.oi_verified_images(gt) if dataset == "oi" else None
+    if only_images is not None:
+        keep = set(only_images)
+        if per_class_imgs is None:
+            per_class_imgs = {c: sorted(keep) for c in cat_ids}
+        else:
+            per_class_imgs = {c: [i for i in v if i in keep] for c, v in per_class_imgs.items()}
     ours = mt.evaluate_detections(gt, results, cat_ids, image_ids_per_class=per_class_imgs)
     ref = pycoco_per_class(gt_path, results, cat_ids, per_class_imgs) if with_pycoco else {}
 
@@ -149,11 +157,15 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--classes", nargs="*", default=None)
     p.add_argument("--thresholds", type=float, nargs="*", default=list(OPERATING_THRESHOLDS))
     p.add_argument("--coco80", action="store_true", help="also report pycocotools COCO-80 mAP")
+    p.add_argument("--image-ids", default=None,
+                   help="JSON list of the image ids the run covered (relative to <data root>/evaluation/)")
     p.add_argument("--out", type=Path, required=True)
     a = p.parse_args(argv)
     res_path = cm.EVAL_DIR / a.results
     results = cm.load_json(res_path)
-    report = evaluate(a.dataset, results, a.classes, a.thresholds)
+    only = cm.load_json(cm.EVAL_DIR / a.image_ids) if a.image_ids else None
+    report = evaluate(a.dataset, results, a.classes, a.thresholds, only_images=only)
+    report["image_ids"] = a.image_ids
     report["results"] = cm.rel(res_path)
     report["results_sha256"] = cm.sha256_file(res_path)
     if a.coco80 and a.dataset == "coco":

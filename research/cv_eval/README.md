@@ -66,13 +66,14 @@ $T -m research.cv_eval.bench_latency --images 200 --threads 1 4 0 --out $R/damo_
 # 2. Grounding DINO (local, MPS) + as a second-stage verifier
 $G -m research.cv_eval.gdino --dataset coco     --run gdino-tiny-coco-val2017-commercial --device mps
 $G -m research.cv_eval.gdino --dataset oi-extra --run gdino-tiny-oi7-extra --device mps
-$G -m research.cv_eval.gdino --dataset coco     --run gdino-tiny-coco-cpu-latency --device cpu --limit 60
+$G -m research.cv_eval.gdino --dataset coco     --run gdino-tiny-coco-cpu-latency --device cpu --limit 40
 $T -m research.cv_eval.evaluate --dataset coco --results gdino-tiny-coco-val2017-commercial/results.json \
    --out $R/gdino_tiny_coco.json
 $T -m research.cv_eval.evaluate --dataset oi --classes extra:door extra:window extra:stairs \
+   --thresholds 0.25 0.35 --image-ids gdino-tiny-oi7-extra/image_ids.json \
    --results gdino-tiny-oi7-extra/results.json --out $R/gdino_tiny_oi_extra.json
-$T -m research.cv_eval.verifier --detector damo-t-coco-val2017-commercial/results_legacy.json \
-   --verifier gdino-tiny-coco-val2017-commercial/results.json --out $R/verifier_gdino_on_damo_legacy.json
+for d in legacy reference; do $T -m research.cv_eval.verifier --detector damo-t-coco-val2017-commercial/results_$d.json \
+   --verifier gdino-tiny-coco-val2017-commercial/results.json --out $R/verifier_gdino_on_damo_$d.json; done
 
 # 3. Pose
 $P -m research.cv_eval.pose_mediapipe run   --run mediapipe-pose-coco-val2017-single

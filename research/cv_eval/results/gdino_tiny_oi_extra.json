@@ -1,0 +1,130 @@
+{
+ "dataset": "oi",
+ "ground_truth": "$DATA/processed/openimages-v7/sd-subset-v1/instances_coco.json",
+ "images": 10350,
+ "iou_for_operating_points": 0.5,
+ "overall": {
+  "classes": 3,
+  "classes_with_truth": 3,
+  "mAP50": 0.48817621953318896,
+  "mAP50_95": 0.33609277221847206,
+  "pycocotools_mAP50": 0.48817621953318896,
+  "pycocotools_mAP50_95": 0.33609277221847206,
+  "max_abs_diff_ours_vs_pycocotools": 0.0,
+  "pooled_op@0.25": {
+   "threshold": 0.25,
+   "tp": 2831,
+   "fp": 4156,
+   "fn": 2084,
+   "precision": 0.4051810505223987,
+   "recall": 0.5759918616480163
+  },
+  "macro_precision@0.25": 0.37259410891450057,
+  "macro_recall@0.25": 0.660446955300654,
+  "pooled_op@0.35": {
+   "threshold": 0.35,
+   "tp": 2050,
+   "fp": 1573,
+   "fn": 2865,
+   "precision": 0.5658294231300027,
+   "recall": 0.4170905391658189
+  },
+  "macro_precision@0.35": 0.5417628918865692,
+  "macro_recall@0.35": 0.5227842075539376
+ },
+ "per_class": [
+  {
+   "class": "extra:door",
+   "category_id": 11,
+   "n_truth": 1055,
+   "n_images": 1070,
+   "ap50": 0.5413076928424962,
+   "ap50_95": 0.4145758517577695,
+   "max_recall_iou50": 0.9658767772511848,
+   "op@0.25": {
+    "threshold": 0.25,
+    "tp": 722,
+    "fp": 1100,
+    "fn": 333,
+    "precision": 0.39626783754116357,
+    "recall": 0.6843601895734597
+   },
+   "op@0.35": {
+    "threshold": 0.35,
+    "tp": 597,
+    "fp": 477,
+    "fn": 458,
+    "precision": 0.5558659217877095,
+    "recall": 0.5658767772511848
+   },
+   "pycocotools": {
+    "ap50": 0.5413076928424962,
+    "ap50_95": 0.4145758517577695,
+    "recall": 0.9658767772511848
+   }
+  },
+  {
+   "class": "extra:window",
+   "category_id": 13,
+   "n_truth": 3680,
+   "n_images": 1313,
+   "ap50": 0.4065379416271687,
+   "ap50_95": 0.23720460990589518,
+   "max_recall_iou50": 0.8578804347826087,
+   "op@0.25": {
+    "threshold": 0.25,
+    "tp": 1972,
+    "fp": 2741,
+    "fn": 1708,
+    "precision": 0.41841714406959474,
+    "recall": 0.5358695652173913
+   },
+   "op@0.35": {
+    "threshold": 0.35,
+    "tp": 1338,
+    "fp": 977,
+    "fn": 2342,
+    "precision": 0.5779697624190064,
+    "recall": 0.3635869565217391
+   },
+   "pycocotools": {
+    "ap50": 0.4065379416271687,
+    "ap50_95": 0.23720460990589518,
+    "recall": 0.8578804347826087
+   }
+  },
+  {
+   "class": "extra:stairs",
+   "category_id": 12,
+   "n_truth": 180,
+   "n_images": 267,
+   "ap50": 0.5166830241299019,
+   "ap50_95": 0.3564978549917515,
+   "max_recall_iou50": 0.9888888888888889,
+   "op@0.25": {
+    "threshold": 0.25,
+    "tp": 137,
+    "fp": 315,
+    "fn": 43,
+    "precision": 0.3030973451327434,
+    "recall": 0.7611111111111111
+   },
+   "op@0.35": {
+    "threshold": 0.35,
+    "tp": 115,
+    "fp": 119,
+    "fn": 65,
+    "precision": 0.49145299145299143,
+    "recall": 0.6388888888888888
+   },
+   "pycocotools": {
+    "ap50": 0.5166830241299019,
+    "ap50_95": 0.3564978549917515,
+    "recall": 0.9888888888888889
+   }
+  }
+ ],
+ "image_ids": "gdino-tiny-oi7-extra/image_ids.json",
+ "results": "$DATA/evaluation/gdino-tiny-oi7-extra/results.json",
+ "results_sha256": "62d72ba12cc95fe4c2426683997dcd960e5105c71995b12deaee150bded0ff23"
+}

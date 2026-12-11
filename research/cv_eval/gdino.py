@@ -142,6 +142,12 @@ class GroundingDino:
         return prob, boxes
 
 
+def write_image_ids(dataset: str, run: str, limit: int | None = None) -> None:
+    """Re-derive a finished run's image list (deterministic) for one that predates image_ids.json."""
+    items = dataset_items(dataset, limit)[0]
+    cm.write_json(cm.EVAL_DIR / run / "image_ids.json", [i for i, _p in items], indent=None)
+
+
 def main(argv: list[str] | None = None) -> None:
     from PIL import Image
 
@@ -188,6 +194,7 @@ def main(argv: list[str] | None = None) -> None:
             print(f"{n}/{len(items)} {time.time() - started:.0f}s rss={cm.peak_rss_mb():.0f}MB "
                   f"mps={mps_peak / 2**20:.0f}MB", flush=True)
     cm.write_json(out_dir / "results.json", results, indent=None)
+    cm.write_json(out_dir / "image_ids.json", [i for i, _p in items], indent=None)
     timing = {"what": "per image: processor (resize to 800 short side, max 1333) + forward + top-K; "
                       "image file decode excluded; after warm-up",
               "device": a.device, "model_forward_ms": cm.percentiles(t_model), "total_ms": cm.percentiles(t_total),
