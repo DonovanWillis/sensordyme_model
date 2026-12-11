@@ -288,6 +288,8 @@ struct DevicesView: View {
         Button(action: action) {
             Image(systemName: icon)
                 .sdScaledFont(14, relativeTo: .subheadline, weight: .medium)
+                // Drawn in a fixed frame: past XXXL the glyph would overflow it.
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 .foregroundStyle(SD.Colors.textPrimary)
                 .frame(width: 38, height: 38)
                 .background(Circle().fill(SD.Colors.surfaceRaised))

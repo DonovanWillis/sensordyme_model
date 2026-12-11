@@ -158,6 +158,8 @@ struct JupiterDock: View {
                 Button(action: submit) {
                     Image(systemName: "arrow.up")
                         .sdScaledFont(14, relativeTo: .subheadline, weight: .semibold)
+                        // Drawn in a fixed frame: past XXXL the glyph would overflow it.
+                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                         .foregroundStyle(canSubmit ? SD.Colors.textOnAccent : SD.Colors.textTertiary)
                         .frame(width: 32, height: 32)
                         .background(Circle().fill(canSubmit ? SD.Colors.accent : Color.white.opacity(0.08)))

@@ -131,6 +131,8 @@ struct AuthView: View {
                     } label: {
                         Image(systemName: revealPassword ? "eye.slash" : "eye")
                             .sdScaledFont(14, relativeTo: .subheadline)
+                            // Drawn in a fixed frame: past XXXL the glyph would overflow it.
+                            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                             .foregroundStyle(SD.Colors.textTertiary)
                             .frame(width: 32, height: 32)
                             // 32 pt as drawn; 44 pt to touch.

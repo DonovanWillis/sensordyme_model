@@ -68,19 +68,38 @@ struct ShopView: View {
                 }
                 .padding(.vertical, 30)
             }
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("$\(unitPrice)").font(.title2.weight(.heavy))
-                    Text("No payment in the app").font(.caption).foregroundStyle(SD.Colors.textSecondary)
+            // Price and quantity side by side; stacked when the text size
+            // leaves no room (the fixed-size stepper pushed off the card).
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    price
+                    Spacer()
+                    quantityStepper
                 }
-                Spacer()
-                Stepper(value: $quantity, in: 1...25) {
-                    Text("Qty \(quantity)").font(.headline).monospacedDigit()
+                VStack(alignment: .leading, spacing: SD.Space.sm) {
+                    price
+                    quantityStepper
                 }
-                .fixedSize()
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .brandCard()
+    }
+
+    private var price: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("$\(unitPrice)").font(.title2.weight(.heavy))
+            Text("No payment in the app").font(.caption).foregroundStyle(SD.Colors.textSecondary)
+        }
+    }
+
+    private var quantityStepper: some View {
+        Stepper(value: $quantity, in: 1...25) {
+            Text("Qty \(quantity)").font(.headline).monospacedDigit()
+        }
+        .fixedSize()
+        .accessibilityLabel("Quantity")
+        .accessibilityValue("\(quantity)")
     }
 
     private var orderForm: some View {

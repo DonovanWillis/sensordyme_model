@@ -195,6 +195,8 @@ struct AskJupiterBar: View {
                         Button(action: submit) {
                             Image(systemName: "arrow.up")
                                 .sdScaledFont(14, relativeTo: .subheadline, weight: .semibold)
+                                // Drawn in a fixed frame: past XXXL the glyph would overflow it.
+                                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                                 .foregroundStyle(canSubmit ? SD.Colors.textOnAccent : SD.Colors.textDisabled)
                                 .frame(width: 30, height: 30)
                                 .background(
@@ -262,6 +264,8 @@ struct OrynNavRow: View {
         HStack(spacing: SD.Space.sm) {
             Image(systemName: icon)
                 .sdScaledFont(14, relativeTo: .subheadline, weight: .regular)
+                // Drawn in a fixed frame: past XXXL the glyph would overflow it.
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 .foregroundStyle(SD.Colors.textSecondary)
                 .frame(width: 32, height: 32)
                 .background(
