@@ -52,6 +52,42 @@ final class AppStateOnboardingAccount: OnboardingAccount {
         _ = try await state.backend.activatePreset(deviceID: deviceID, preset: mode, settings: [:])
     }
 
+    // MARK: Binding and the attested claim (docs/PAIRING_BACKEND_BINDING.md §6.2)
+
+    var accountBackendID: String? { state.sessionBackendID }
+
+    func backendHealth(at url: String) async -> SDBind.Health {
+        guard let probe = await BackendLocator.probe(url) else { return .unreachable }
+        return .answered(id: probe.id)
+    }
+
+    func adoptDeviceBackend(url: String, backendID: String) {
+        state.adoptDeviceBackend(url: url, backendID: backendID)
+    }
+
+    /// The demo account has no server to vouch to: the claim step then offers
+    /// the claim code, as for an older device.
+    private var client: APIClient {
+        get throws {
+            guard !state.isDemo else { throw APIError(message: "The demo can't add a real device.", status: 404) }
+            return state.api
+        }
+    }
+
+    func claimChallenge() async throws -> String {
+        try await client.claimChallenge()
+    }
+
+    func claimAttested(_ attestation: SDBind.Attestation) async throws -> (deviceID: Int, alreadyOwned: Bool) {
+        try await client.claimAttested(attestation)
+    }
+
+    func explainAttested(_ error: Error) -> (reason: String, ownedElsewhere: Bool)? {
+        guard let api = error as? APIError, api.status != 0, !api.isUnreachable else { return nil }
+        if api.isAuthFailure { return (api.message, false) }
+        return Onboarding.attestedClaimMessage(status: api.status, code: api.code)
+    }
+
     func explain(_ error: Error, claiming: Bool) -> String {
         guard let api = error as? APIError else { return error.localizedDescription }
         if claiming, api.status == 0 {

@@ -67,6 +67,15 @@ enum DebugLaunch {
         return (args[index + 1], token == "-" ? "" : token)
     }
 
+    /// `-orynBackendAllow <id>[,<id>…]`: discovery and selection ignore every
+    /// backend whose `/v1/health` id is not listed (and any that reports none),
+    /// so a UI test can never reach a real backend outside its own stack.
+    static var backendAllow: [String]? {
+        guard let raw = value(after: "-orynBackendAllow") else { return nil }
+        let ids = raw.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        return ids.isEmpty ? nil : ids
+    }
+
     private static func value(after flag: String) -> String? {
         guard let index = args.firstIndex(of: flag), args.indices.contains(index + 1) else { return nil }
         return args[index + 1]
@@ -91,5 +100,6 @@ enum DebugLaunch {
     static let deviceFeed: (url: String, token: String)? = nil
     static let noPermissionPrompt = false
     static let signOut = false
+    static let backendAllow: [String]? = nil
     #endif
 }

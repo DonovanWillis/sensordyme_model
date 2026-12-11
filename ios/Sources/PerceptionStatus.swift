@@ -435,8 +435,10 @@ enum DeviceRefusal {
                                    fallback: "The device refused this change.")
     }
 
+    /// The shared `preset[:variant][@settings]` reading (PresetName), so the
+    /// call sites cannot drift: "driver_safety@k=v" is "driver_safety".
     private static func baseName(_ raw: String?) -> String? {
-        raw?.split(separator: ":").first.map(String.init)
+        raw.map { PresetName.parse($0).base }
     }
 }
 
@@ -459,7 +461,11 @@ struct ActivationStatus: Equatable {
         if let reason = DeviceRefusal.forPreset(base, status: status, since: since) {
             return .init(phase: .refused, text: "\(deviceName) refused \(title): \(reason)", tone: .critical)
         }
-        let runningBase = reportedPreset?.split(separator: ":").first.map(String.init)
+        // Variant AND settings stripped (PresetName): after a change of
+        // settings the device reports "driver_safety@phone_use_seconds=0.8",
+        // and splitting on ":" alone left that unequal to "driver_safety" --
+        // "hasn't confirmed yet" until timeout for a switch it had confirmed.
+        let runningBase = reportedPreset.map { PresetName.parse($0).base }
         guard runningBase == base, !customReplacing, settingsConfirmed else {
             return .init(phase: .waiting, text: "Sent. Waiting for \(deviceName) to confirm…", tone: .neutral)
         }

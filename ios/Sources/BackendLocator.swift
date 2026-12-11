@@ -77,7 +77,10 @@ final class BackendLocator: ObservableObject {
     /// in rather than read here so this type stays free of storage: the policy
     /// lives in `BackendResolution.chooseBackend`, which is testable without a
     /// network.
-    func search(timeout: TimeInterval = 5, remembering remembered: String? = nil)
+    ///
+    /// `allowing` is the DEBUG `-orynBackendAllow` list: a backend whose health
+    /// id is not on it is treated as absent (nil: no list, everything allowed).
+    func search(timeout: TimeInterval = 5, remembering remembered: String? = nil, allowing allow: [String]? = nil)
         async -> BackendResolution.FoundBackend? {
         if let existing = inFlight {
             return await existing.value
@@ -100,8 +103,14 @@ final class BackendLocator: ObservableObject {
                 // de-duplicated name can carry the id of the one that did not
                 // win the name. A label that disagrees with what answers is
                 // dropped rather than trusted.
-                if await Self.answers(candidate.url, expectedID: candidate.id) {
-                    healthy.append(candidate)
+                // The id that counts is the one /v1/health reports, which is
+                // what the session-binding gate checks too; the TXT id only
+                // has to agree with it.
+                if let probe = await Self.probe(candidate.url),
+                   BackendResolution.healthIdentityMatches(reported: probe.id, expected: candidate.id),
+                   BackendResolution.allowedByList(probe.id ?? candidate.id, allow: allow) {
+                    healthy.append(BackendResolution.FoundBackend(url: candidate.url, id: probe.id ?? candidate.id,
+                                                                  service: candidate.service))
                 } else {
                     Self.log.info(
                         "candidate did not answer as the backend: \(candidate.url, privacy: .public)")
@@ -120,7 +129,7 @@ final class BackendLocator: ObservableObject {
                 Self.log.error(
                     "\(all.count, privacy: .public) SensorDyme backends answered and none is the one this app knows; not choosing between them")
                 let found = all.count == 1 ? "Found a SensorDyme server" : "Found \(all.count) SensorDyme servers"
-                self.ambiguity = "\(found) on this Wi-Fi, but not the one this app uses. Your server may be asleep or on another network. If it was reinstalled or moved to a new Mac, open Settings → Manual server address → Forget remembered server."
+                self.ambiguity = "\(found) on this Wi-Fi, but not the one this app uses. Your server may be asleep or on another network."
                 return nil
             case .none:
                 return nil

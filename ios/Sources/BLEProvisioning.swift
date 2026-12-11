@@ -152,6 +152,9 @@ final class BLEProvisioner: ObservableObject {
 
     @Published private(set) var localEnrollment: LocalEnrollment = .idle
     private var enrollTimeout: Task<Void, Never>?
+    /// sd-bind-v1: the caller waiting for the device's `bound`, and its clock.
+    private var bindWaiter: CheckedContinuation<Result<SDBind.Reply, SDBind.Failure>, Never>?
+    private var bindTimeout: Task<Void, Never>?
 
     var timing = Timing()
     /// The clock lockouts and proof freshness are measured on (tests replace it).
@@ -252,6 +255,7 @@ final class BLEProvisioner: ObservableObject {
         enrollTimeout = nil
         // Per link: a pairing belongs to the device on THIS link.
         localEnrollment = .idle
+        finishBind(.failure(.unsupported))
     }
 
     private func isCurrent(_ id: UUID) -> Bool { linkID == id }
@@ -275,6 +279,47 @@ final class BLEProvisioner: ObservableObject {
             self.localEnrollment = .refused("The camera didn't answer the pairing in time. Move closer and try again.")
         }
         perform(flow.sendEnrollment(publicKey: publicKey, name: name), flow: flow)
+    }
+
+    // MARK: Backend binding (sd-bind-v1 / sd-claim-v1)
+
+    /// Ask the proven device which backend it reports to
+    /// (docs/PAIRING_BACKEND_BINDING.md §4.1). `.unsupported` without a word
+    /// to the device when there is no proven session on this link.
+    func queryBackend() async -> Result<SDBind.Reply, SDBind.Failure> {
+        await bindExchange { $0.sendBackendQuery() }
+    }
+
+    /// Ask the proven device to vouch for `challenge` (§4.2).
+    func attest(challenge: String) async -> Result<SDBind.Reply, SDBind.Failure> {
+        await bindExchange { $0.sendAttest(challenge: challenge) }
+    }
+
+    private func bindExchange(_ request: (BLEPoPFlow) -> BLEPoPFlow.Action) async -> Result<SDBind.Reply, SDBind.Failure> {
+        guard case .proven = state, let flow = popFlow, flow.step == .proven, linkID != nil, bindWaiter == nil else {
+            return .failure(.unsupported)
+        }
+        if let provenAt, now().timeIntervalSince(provenAt) >= timing.provenFresh { return .failure(.unsupported) }
+        return await withCheckedContinuation { continuation in
+            bindWaiter = continuation
+            bindTimeout?.cancel()
+            bindTimeout = after(timing.proof) { [weak self] in
+                guard let self, let flow = self.popFlow, let action = flow.bindTimedOut() else {
+                    self?.finishBind(.failure(.timedOut))
+                    return
+                }
+                self.perform(action, flow: flow)
+            }
+            perform(request(flow), flow: flow)
+        }
+    }
+
+    private func finishBind(_ result: Result<SDBind.Reply, SDBind.Failure>) {
+        bindTimeout?.cancel()
+        bindTimeout = nil
+        guard let waiter = bindWaiter else { return }
+        bindWaiter = nil
+        waiter.resume(returning: result)
     }
 
     /// Whether a credential write is outstanding. Before this is true the
@@ -427,6 +472,8 @@ final class BLEProvisioner: ObservableObject {
         case .enrollRefused(let reason):
             enrollTimeout?.cancel()
             localEnrollment = .refused(reason)
+        case .bound(let result):
+            finishBind(result)
         case .accepted:
             // The device records the attempt before it answers, so from here on
             // a status describes this write.

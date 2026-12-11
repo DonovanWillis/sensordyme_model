@@ -129,19 +129,16 @@ struct SettingsView: View {
                             .foregroundStyle(SD.Colors.textSecondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    // Deliberately one level down: a typed address outranks
-                    // discovery, so it is the one setting here that can take the
-                    // app off the air.
-                    NavigationLink {
-                        ManualBackendView()
-                    } label: {
-                        Label("Manual server address", systemImage: "slider.horizontal.3")
-                    }
+                    // The manual server address lives under Connection doctor →
+                    // Advanced (docs/PAIRING_BACKEND_BINDING.md §6.5): the app
+                    // learns its server from the device it pairs, and a typed
+                    // address is a diagnostics tool, not a setup step.
                     NavigationLink {
                         DiagnosticsView()
                     } label: {
                         Label("Connection doctor", systemImage: "stethoscope")
                     }
+                    .accessibilityIdentifier("settings.connectionDoctor")
                 } header: {
                     Text("Server")
                 } footer: {
@@ -373,8 +370,15 @@ struct ManualBackendView: View {
         }
         checking = true
         defer { checking = false }
-        guard await BackendLocator.answers(candidate) else {
+        guard let probe = await BackendLocator.probe(candidate) else {
             message = "Nothing answered as a SensorDyme server at that address. It was not saved."
+            return
+        }
+        // Signed in, the session belongs to one server (§6.1): another one at
+        // this address would never be sent the session, so saving it would
+        // only take the app off the air.
+        if let bound = state.sessionBackendID, !SessionBinding.mayCarryToken(bound: bound, reported: probe.id) {
+            message = "That's a different SensorDyme server from the one you're signed in to. It was not saved."
             return
         }
         state.pinConfigured(candidate)

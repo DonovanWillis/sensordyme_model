@@ -25,20 +25,79 @@ func walk(_ start: S, _ events: [E], _ context: Onboarding.Context = .init(signe
     return visited
 }
 
-print("first-time setup, start to finish:")
+print("first-time setup, start to finish (sd-bind-v1 / sd-claim-v1: no code typed):")
+// docs/PAIRING_BACKEND_BINDING.md §6.2: proven -> backend? -> verify -> bind ->
+// (signed in) challenge -> attest -> Wi-Fi -> join -> attested claim.
+var attestedContext = Onboarding.Context(signedIn: true, ssid: "Home", accountDeviceID: 7)
+attestedContext.attestationHeld = true
 let firstTime = walk(.discovering, [
     .deviceChosen(name: "SensorDyme-3D16"), .identified(requiresCode: true), .proofStarted, .proven,
-    .networkSent(ssid: "Home"), .deviceJoining, .deviceJoined, .needsClaim, .claimSubmitted, .claimed,
+    .backendVerified, .attestationHeld,
+    .networkSent(ssid: "Home"), .deviceJoining, .deviceJoined, .needsClaim, .claimed,
     .waitTick(elapsed: 3), .deviceOnline(deviceID: 7), .modeChosen("home_security"), .modeActivated("home_security"),
-], .init(signedIn: true, ssid: "Home", accountDeviceID: 7))
+], attestedContext)
 check(firstTime != nil, "every step is a legal move")
-check(firstTime?.map(\.stage) == [.find, .connect, .prove, .prove, .network, .network, .join, .account, .account,
-                                   .account, .online, .online, .mode, .mode, .mode],
+check(firstTime?.map(\.stage) == [.find, .connect, .prove, .prove, .prove, .prove, .network, .network, .join,
+                                   .account, .account, .online, .online, .mode, .mode, .mode],
       "the checklist stage follows the journey")
+check(firstTime?.contains(.claimingAutomatically) == true, "the claim is the attested one")
+check(firstTime?.contains { if case .enteringClaimCode = $0 { return true }; return false } == false,
+      "the claim-code field is never shown")
 if case .finished(let outcome)? = firstTime?.last {
     check(outcome.mode == "home_security" && outcome.accountDeviceID == 7 && outcome.onAccount && !outcome.alreadyOwned,
           "finished on the account in the chosen mode")
 } else { check(false, "finished") }
+
+print("\nan older device: the claim code only behind \"Enter a claim code instead\":")
+let legacyClaim = walk(.proving, [.proven, .backendNotBound(reason: nil), .networkSent(ssid: "Home"), .deviceJoined,
+                                  .needsClaim])
+check(legacyClaim?.last == .claimCodeOffered(reason: Onboarding.legacyClaimReason), "offered, with the reason")
+check(Onboarding.next(.claimCodeOffered(reason: "x"), .claimSubmitted) == nil, "no code is sent before it is chosen")
+check(walk(.claimCodeOffered(reason: "x"), [.claimCodeChosen, .claimSubmitted, .claimed])?.last
+      == .waitingForDevice(elapsed: 0), "chosen: the typed code works as before")
+check(walk(.connecting(name: "x"), [.identified(requiresCode: false), .networkSent(ssid: "Home"), .deviceJoined, .needsClaim])?
+        .last == .claimCodeOffered(reason: Onboarding.legacyClaimReason),
+      "a device without proof of possession (auth: legacy) is offered the code too")
+var withProblem = Onboarding.Context(signedIn: true, ssid: "Home")
+withProblem.claimProblem = "Your SensorDyme didn't answer in time."
+check(Onboarding.next(.associating(ssid: "Home"), .needsClaim, context: withProblem)
+      == .claimCodeOffered(reason: "Your SensorDyme didn't answer in time."), "the reason it couldn't vouch is said")
+
+print("\nbinding outcomes:")
+check(walk(.bindingBackend, [.backendVerified], .init(signedIn: false))?.last == .choosingNetwork(problem: nil),
+      "signed out: verified and bound, straight to Wi-Fi (nothing to vouch for)")
+check(walk(.bindingBackend, [.backendVerified])?.last == .attesting, "signed in: the device vouches next")
+check(walk(.attesting, [.attestationUnavailable("no key")])?.last == .choosingNetwork(problem: nil),
+      "no attestation: Wi-Fi still goes ahead")
+if case .failed(let failure)? = walk(.bindingBackend, [.backendMismatch("another server")])?.last {
+    check(failure.stage == .prove, "a different server stops setup at the step in flight (Wi-Fi not shown as done)")
+    check(failure.recoveries == [.closeSetup, .searchAgain], "close, or start again -- never claim")
+    check(walk(.failed(failure), [.recover(.closeSetup)], .init(signedIn: true))?.last
+          == .finished(.init(ssid: nil, onAccount: false)), "closing finishes off the account")
+} else { check(false, "a mismatch fails") }
+check(Onboarding.next(.bindingBackend, .networkSent(ssid: "x")) == nil, "no Wi-Fi while the binding is being checked")
+check(walk(.bindingBackend, [.recover(.searchAgain)])?.last == .discovering, "starting over is possible")
+
+print("\nattested claim refusals (§7):")
+if case .failed(let failure)? = walk(.claimingAutomatically, [.attestRefused("belongs to another account", ownedElsewhere: true)])?.last {
+    check(failure.recoveries == [.closeSetup], "owned by another account: no retry loop, no claim code")
+} else { check(false, "owned elsewhere fails") }
+if case .failed(let failure)? = walk(.claimingAutomatically, [.attestRefused("unknown", ownedElsewhere: false)])?.last {
+    check(failure.recoveries.first == .enterClaimCode, "refused: \"Enter a claim code instead\" is offered")
+    check(walk(.failed(failure), [.recover(.enterClaimCode)])?.last == .enteringClaimCode(problem: nil), "and works")
+} else { check(false, "refused fails") }
+if case .failed(let failure)? = walk(.claimingAutomatically, [.claimRefused("offline")])?.last {
+    check(failure.recoveries == [.retryClaim, .enterClaimCode], "server not reached: try again")
+} else { check(false, "offline fails") }
+check(walk(.claimingAutomatically, [.alreadyOnAccount(deviceID: 4)])?.last == .waitingForDevice(elapsed: 0),
+      "already on this account: idempotent")
+check(Onboarding.attestedClaimMessage(status: 409, code: "owned_elsewhere").ownedElsewhere,
+      "owned_elsewhere ends the claim")
+check(Onboarding.attestedClaimMessage(status: 409, code: "owned_elsewhere").reason.contains("belongs to another account"),
+      "in the contract's words")
+check(!Onboarding.attestedClaimMessage(status: 400, code: "challenge_invalid").ownedElsewhere, "an expired challenge does not")
+check(Onboarding.attestedClaimMessage(status: 404, code: nil).reason.contains("can't add devices automatically"),
+      "an older backend without the endpoint")
 
 print("\na legacy device skips the code:")
 check(walk(.connecting(name: "x"), [.identified(requiresCode: false)])?.last == .choosingNetwork(problem: nil),

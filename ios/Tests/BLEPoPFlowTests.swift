@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 
 // Run with ios/Tests/run.sh
-// run.sh deps: BLEProofOfPossession LocalAccess
+// run.sh deps: BLEProofOfPossession LocalAccess SDBind
 
 var failures = 0
 func check(_ condition: Bool, _ what: String) {

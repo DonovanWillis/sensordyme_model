@@ -166,6 +166,15 @@ enum BackendResolution {
         return reported == expected
     }
 
+    /// DEBUG `-orynBackendAllow`: may a backend with this health id be used?
+    /// nil list: no restriction (every Release build). With a list, a backend
+    /// that reports no id is refused too: it cannot prove it is on the list.
+    static func allowedByList(_ id: String?, allow: [String]?) -> Bool {
+        guard let allow else { return true }
+        guard let id, !id.isEmpty else { return false }
+        return allow.contains(id)
+    }
+
     // MARK: - What to try, in what order
 
     /// Every address worth trying right now, best first, with the ones that
@@ -623,14 +632,15 @@ enum BackendResolution {
             return "Looking for SensorDyme on this Wi-Fi…"
         }
 
+        // Never "type an address" (docs/PAIRING_BACKEND_BINDING.md §6.5): the
+        // manual address is a diagnostics tool, not the way back.
         guard let triedHost, !triedHost.isEmpty else {
-            return "No SensorDyme server answered on this Wi-Fi. Check that the backend "
-                + "is running on your Mac and that this phone is on the same network. "
-                + "You can also enter the address yourself in Settings → Manual server address."
+            return "Can't reach your SensorDyme server. No SensorDyme server answered on this Wi-Fi; "
+                + "check that it's running and that this phone is on the same network. ORYN EDGE keeps trying."
         }
-        return "Nothing answered at \(triedHost), and no server was found on this Wi-Fi. "
+        return "Can't reach your SensorDyme server. Nothing answered at \(triedHost). "
             + unreachableAdvice(host: triedHost)
-            + " You can also enter the address yourself in Settings → Manual server address."
+            + " ORYN EDGE keeps trying."
     }
 
     /// Whether automatic recovery is still worth waiting for, which is what

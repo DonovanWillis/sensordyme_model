@@ -83,6 +83,22 @@ struct DiagnosticsView: View {
             } footer: {
                 Text("Counted by this phone for the camera feed it has open or had open: frames per second delivered, how old frames were when they arrived, and how often the connection dropped.")
             }
+
+            // docs/PAIRING_BACKEND_BINDING.md §6.5: a recovery tool, kept, but
+            // out of the normal Settings path. Pairing a SensorDyme tells the
+            // app which server it belongs to; nothing points people here.
+            Section {
+                NavigationLink {
+                    ManualBackendView()
+                } label: {
+                    Label("Manual server address", systemImage: "slider.horizontal.3")
+                }
+                .accessibilityIdentifier("doctor.manualServer")
+            } header: {
+                Text("Advanced")
+            } footer: {
+                Text("For troubleshooting only. A typed address is checked before it's saved, and you stay signed in only if it's the same server.")
+            }
         }
             .orynRows()
         }
@@ -189,13 +205,13 @@ struct DiagnosticsView: View {
         let base = state.effectiveBaseURL
         if base.isEmpty {
             results.append(.init(name: "Cloud backend configured", passed: false,
-                                 detail: "No backend address set, and none found on this Wi-Fi. Settings → Server → Find my server."))
+                                 detail: "No server found on this Wi-Fi yet. Settings → Server → Find my server."))
         } else if base.contains("localhost") || base.contains("127.0.0.1") {
             #if targetEnvironment(simulator)
             results.append(.init(name: "Cloud backend configured", passed: true, detail: base))
             #else
             results.append(.init(name: "Cloud backend configured", passed: false,
-                                 detail: "\(base) — on a phone, localhost is the phone itself. Use the server's LAN address or public URL."))
+                                 detail: "\(base) — on a phone, localhost is the phone itself. Settings → Server → Find my server."))
             #endif
         } else {
             results.append(.init(name: "Cloud backend configured", passed: true, detail: base))

@@ -78,7 +78,7 @@ struct PresetDetailView: View {
 
     /// The person changed something in the form.
     private var settingsChanged: Bool {
-        preset.settings.contains { setting in
+        settings.contains { setting in
             guard let now = values[setting.key] else { return false }
             return initialValues[setting.key].map { !PresetSettingsForm.same(now, $0) } ?? true
         }
@@ -88,7 +88,12 @@ struct PresetDetailView: View {
         ValidationPresentation.make(deviceState?.validationStatus ?? preset.validation.status)
     }
 
-    private var problems: [String: String] { PresetSettingsForm.problems(preset.settings, values: values) }
+    /// The catalog's settings, narrowed to this device's `setting_limits` (QA D3).
+    private var settings: [PresetSetting] {
+        PresetSettingsForm.narrowed(preset.settings, limits: deviceState?.settingLimits ?? [:])
+    }
+
+    private var problems: [String: String] { PresetSettingsForm.problems(settings, values: values) }
 
     var body: some View {
         NavigationStack {
@@ -99,7 +104,7 @@ struct PresetDetailView: View {
                         notices
                         if isActive { monitoringLine }
                     }
-                    if !preset.settings.isEmpty { settingsCard }
+                    if !settings.isEmpty { settingsCard }
                     if !preset.temporalPolicies.isEmpty { policiesCard }
                     if !preset.limitations.isEmpty { limitationsCard }
                     if !preset.requiredCapabilities.isEmpty || !preset.optionalCapabilities.isEmpty
@@ -130,7 +135,7 @@ struct PresetDetailView: View {
         .tint(SD.Colors.accent)
         .presentationBackground(SD.Colors.background)
         .onAppear {
-            let start = PresetSettingsForm.initialValues(preset.settings, current: deviceState?.settings ?? [:])
+            let start = PresetSettingsForm.initialValues(settings, current: deviceState?.settings ?? [:])
             values = start
             initialValues = start
         }
@@ -380,7 +385,7 @@ struct PresetDetailView: View {
     private var settingsCard: some View {
         section("Settings") {
             VStack(alignment: .leading, spacing: SD.Space.md) {
-                ForEach(preset.settings) { setting in
+                ForEach(settings) { setting in
                     settingControl(setting)
                     if let problem = problems[setting.key] {
                         Text(problem)
@@ -536,7 +541,7 @@ struct PresetDetailView: View {
         // Only what means something (PresetSettingsForm.payload): an untouched
         // form on defaults sends no settings, so the switch can go straight to
         // the camera and the name stays short (audit A1-1).
-        let payload = PresetSettingsForm.payload(preset.settings, values: values, initial: initialValues)
+        let payload = PresetSettingsForm.payload(settings, values: values, initial: initialValues)
         // Keep the variant the device runs when only settings change.
         let request = ModeActivation.Request(base: preset.id, variant: isActive ? activeVariant : nil,
                                              changedSettings: payload)

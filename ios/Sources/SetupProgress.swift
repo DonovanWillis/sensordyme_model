@@ -175,6 +175,12 @@ extension SetupStep {
             return "the device is refusing codes for \(Int(lockedUntil.timeIntervalSince(now).rounded(.up))) s"
         case (.prove, .proving):
             return "the device checks the code, then proves it back"
+        case (.prove, .bindingBackend):
+            return "asking which server it reports to"
+        case (.prove, .attesting):
+            return "your SensorDyme confirms it may join your account"
+        case (.account, .claimingAutomatically):
+            return "added with your SensorDyme's own confirmation"
         case (.network, .choosingNetwork):
             if networksFound > 0 { return networksFound == 1 ? "1 network in range" : "\(networksFound) networks in range" }
             return scanning ? "the device is looking…" : "the device could not see any Wi-Fi from here"

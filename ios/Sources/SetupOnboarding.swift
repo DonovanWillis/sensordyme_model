@@ -3,9 +3,13 @@ import Foundation
 /// First-time onboarding (and moving an installed device to a new network), as
 /// an explicit state machine:
 ///
-///   find -> connect -> prove the setup code -> choose Wi-Fi -> send (encrypted)
-///        -> the device joins -> add it to the account (claim) -> it reports in
-///        -> choose a monitoring mode -> done
+///   find -> connect -> prove the setup code -> learn and verify the device's
+///        server (sd-bind-v1) -> the device vouches for this account (sd-claim-v1)
+///        -> choose Wi-Fi -> send (encrypted) -> the device joins -> add it to
+///        the account (attested; a typed claim code only for older devices)
+///        -> it reports in -> choose a monitoring mode -> done
+///
+/// docs/PAIRING_BACKEND_BINDING.md §6.2 for the binding and claim steps.
 ///
 /// The same discipline as the device's side (services/ble_pop.py
 /// TRANSITIONS): `next` lists every legal move, anything else is refused and
@@ -47,6 +51,11 @@ enum Onboarding {
         /// it may well have joined.
         case checkOnline
         case retryClaim
+        /// The typed claim code, when the device could not vouch for itself.
+        case enterClaimCode
+        /// Stop here: the device keeps whatever it already has (its Wi-Fi, if
+        /// it was sent) and is not added to this account.
+        case closeSetup
         case keepWaiting
         /// Pick another monitoring mode.
         case chooseMode
@@ -59,7 +68,9 @@ enum Onboarding {
             case .enterCodeAgain: "Enter the code again"
             case .chooseNetwork: "Choose a network"
             case .checkOnline: "Check if it's online"
-            case .retryClaim: "Try the claim code again"
+            case .retryClaim: "Try again"
+            case .enterClaimCode: "Enter a claim code instead"
+            case .closeSetup: "Close setup"
             case .keepWaiting: "Keep waiting"
             case .chooseMode: "Choose another mode"
             case .skipMode: "Finish without a mode"
@@ -96,13 +107,24 @@ enum Onboarding {
         /// did not work, in words; `lockedUntil` is the device's own wait.
         case enteringSetupCode(problem: String?, lockedUntil: Date?)
         case proving
+        /// Proven. Asking the device which server it reports to, and checking
+        /// that server from the phone (sd-bind-v1).
+        case bindingBackend
+        /// The device's server is this account's: asking the device to vouch
+        /// for this account (challenge -> attest), held for after it joins.
+        case attesting
         case choosingNetwork(problem: String?)
         case sending(ssid: String)
         case joining(ssid: String)
         /// Joined. Asking the account whether this device is already on it.
         case associating(ssid: String)
+        /// The device can't add itself (older software, or it couldn't vouch):
+        /// the typed claim code is offered, never shown unasked.
+        case claimCodeOffered(reason: String)
         case enteringClaimCode(problem: String?)
         case claiming
+        /// Adding the device with its attestation: no input from the person.
+        case claimingAutomatically
         /// On the account; waiting for it to report in over its new network.
         case waitingForDevice(elapsed: Int)
         case choosingMode(deviceID: Int)
@@ -114,10 +136,10 @@ enum Onboarding {
             switch self {
             case .bluetoothUnavailable, .discovering: .find
             case .connecting, .identifying: .connect
-            case .enteringSetupCode, .proving: .prove
+            case .enteringSetupCode, .proving, .bindingBackend, .attesting: .prove
             case .choosingNetwork, .sending: .network
             case .joining: .join
-            case .associating, .enteringClaimCode, .claiming: .account
+            case .associating, .claimCodeOffered, .enteringClaimCode, .claiming, .claimingAutomatically: .account
             case .waitingForDevice: .online
             case .choosingMode, .activatingMode, .finished: .mode
             case .failed(let failure): failure.stage
@@ -135,6 +157,16 @@ enum Onboarding {
         case proven
         /// The device refused the proof; the link is up for another try.
         case proofRefused(message: String, lockedUntil: Date?)
+        /// The device's server was verified (and bound, signed out).
+        case backendVerified
+        /// No binding: an older device, a local-only one, or one that could not
+        /// be verified from here. `reason` is kept for the claim step.
+        case backendNotBound(reason: String?)
+        /// The phone is signed in to another server than the device's.
+        case backendMismatch(String)
+        /// The device vouched for this account; the attestation is held.
+        case attestationHeld
+        case attestationUnavailable(String)
         case networkSent(ssid: String)
         case deviceJoining
         case deviceJoined
@@ -146,7 +178,11 @@ enum Onboarding {
         case noAccount(found: Bool)
         case alreadyOnAccount(deviceID: Int)
         case needsClaim
+        case claimCodeChosen
         case claimSubmitted
+        /// The backend refused the attestation (`ownedElsewhere`: another
+        /// account has it, which no retry changes).
+        case attestRefused(String, ownedElsewhere: Bool)
         case claimRefused(String)
         case claimed
         case waitTick(elapsed: Int)
@@ -181,7 +217,17 @@ enum Onboarding {
         case (.enteringSetupCode, .proofStarted):
             return .proving
         case (.proving, .proven):
+            return .bindingBackend
+        case (.bindingBackend, .backendVerified):
+            return context.signedIn ? .attesting : .choosingNetwork(problem: nil)
+        case (.bindingBackend, .backendNotBound), (.attesting, .attestationHeld), (.attesting, .attestationUnavailable):
             return .choosingNetwork(problem: nil)
+        case (.bindingBackend, .backendMismatch(let reason)), (.attesting, .backendMismatch(let reason)):
+            // Marked on the row that was in flight: Wi-Fi and the join never
+            // happened, and the checklist must not show them done.
+            return .failed(.init(stage: .prove, reason: reason, recoveries: [.closeSetup, .searchAgain]))
+        case (.bindingBackend, .linkFailed(let reason)), (.attesting, .linkFailed(let reason)):
+            return .failed(.init(stage: .prove, reason: reason, recoveries: [.searchAgain]))
         case (.proving, .proofRefused(let message, let lockedUntil)):
             return .enteringSetupCode(problem: message, lockedUntil: lockedUntil)
         case (.enteringSetupCode, .linkFailed(let reason)), (.proving, .linkFailed(let reason)):
@@ -214,7 +260,19 @@ enum Onboarding {
         case (.associating, .alreadyOnAccount):
             return .waitingForDevice(elapsed: 0)
         case (.associating, .needsClaim):
+            if context.attestationHeld { return .claimingAutomatically }
+            return .claimCodeOffered(reason: context.claimProblem ?? Onboarding.legacyClaimReason)
+        case (.claimCodeOffered, .claimCodeChosen):
             return .enteringClaimCode(problem: nil)
+        case (.claimingAutomatically, .claimed), (.claimingAutomatically, .alreadyOnAccount):
+            return .waitingForDevice(elapsed: 0)
+        case (.claimingAutomatically, .attestRefused(let reason, let ownedElsewhere)):
+            return .failed(.init(stage: .account, reason: reason,
+                                 recoveries: ownedElsewhere ? [.closeSetup] : [.enterClaimCode, .closeSetup]))
+        case (.claimingAutomatically, .claimRefused(let reason)):
+            // Not refused: the server could not be asked. The held attestation
+            // can go again while its challenge lives.
+            return .failed(.init(stage: .account, reason: reason, recoveries: [.retryClaim, .enterClaimCode]))
         case (.associating, .claimRefused(let reason)):
             // The account could not be asked (offline, server down).
             return .failed(.init(stage: .account, reason: reason, recoveries: [.retryClaim]))
@@ -253,6 +311,8 @@ enum Onboarding {
         // Starting over from anywhere before the device has its network.
         case (.connecting, .recover(.searchAgain)), (.identifying, .recover(.searchAgain)),
              (.enteringSetupCode, .recover(.searchAgain)), (.choosingNetwork, .recover(.searchAgain)),
+             (.bindingBackend, .recover(.searchAgain)), (.attesting, .recover(.searchAgain)),
+             (.claimCodeOffered, .recover(.searchAgain)),
              (.bluetoothUnavailable, .recover(.searchAgain)), (.discovering, .recover(.searchAgain)):
             return .discovering
         default:
@@ -267,6 +327,10 @@ enum Onboarding {
         case .chooseNetwork: return .choosingNetwork(problem: nil)
         case .checkOnline: return .associating(ssid: context.ssid ?? "")
         case .retryClaim: return context.signedIn ? .associating(ssid: context.ssid ?? "") : nil
+        case .enterClaimCode: return context.signedIn ? .enteringClaimCode(problem: nil) : nil
+        case .closeSetup:
+            return .finished(.init(ssid: context.ssid, accountDeviceID: context.accountDeviceID,
+                                   alreadyOwned: context.alreadyOwned, onAccount: context.accountDeviceID != nil))
         case .keepWaiting:
             // On the account already: wait for it to report. Otherwise look again.
             return context.accountDeviceID != nil ? .waitingForDevice(elapsed: 0) : .associating(ssid: context.ssid ?? "")
@@ -284,6 +348,11 @@ enum Onboarding {
         var ssid: String?
         var accountDeviceID: Int?
         var alreadyOwned = false
+        /// The device vouched for this account during setup (sd-claim-v1).
+        var attestationHeld = false
+        /// Why the device can't add itself, when that is known (said with the
+        /// claim-code offer).
+        var claimProblem: String?
 
         init(signedIn: Bool = false, ssid: String? = nil, accountDeviceID: Int? = nil, alreadyOwned: Bool = false) {
             self.signedIn = signedIn
@@ -325,6 +394,40 @@ enum Onboarding {
                 && device.hardwareID?.caseInsensitiveCompare(hardwareID ?? "") != .orderedSame
         }
     }
+
+    /// What the claim-code offer says for a device that cannot vouch for itself.
+    static let legacyClaimReason =
+        "This SensorDyme can't add itself to your account automatically. Its software may need an update."
+
+    /// The backend's refusal of an attested claim (POST /v1/claims/attested),
+    /// in the person's terms (§5, §7). `ownedElsewhere` ends the claim: no
+    /// retry and no claim code can change it.
+    static func attestedClaimMessage(status: Int?, code: String?) -> (reason: String, ownedElsewhere: Bool) {
+        switch code {
+        case "owned_elsewhere":
+            return ("This SensorDyme belongs to another account, so it can't be added to this one. "
+                    + "If it's yours, sign in with the account that first added it.", true)
+        case "challenge_invalid":
+            return ("Setup took too long, so your SensorDyme's confirmation expired.", false)
+        case "device_unknown":
+            return ("Your SensorDyme server doesn't know this device yet.", false)
+        case "attestation_invalid":
+            return ("Your SensorDyme server couldn't confirm this device is the one it knows.", false)
+        default:
+            break
+        }
+        switch status {
+        case 409: return claimMessageOwnedElsewhere
+        case 404: return ("Your SensorDyme server can't add devices automatically yet.", false)
+        case 429: return ("Too many tries. Wait a few minutes, then try again.", false)
+        case 401: return ("You've been signed out. Sign in again, then add the device.", false)
+        default: return ("Your SensorDyme server couldn't add the device.", false)
+        }
+    }
+
+    private static let claimMessageOwnedElsewhere = (
+        reason: "This SensorDyme belongs to another account, so it can't be added to this one. "
+            + "If it's yours, sign in with the account that first added it.", ownedElsewhere: true)
 
     /// A claim code as printed on the card: case and spaces forgiven, nothing else changed.
     static func normalizeClaimCode(_ text: String) -> String? {

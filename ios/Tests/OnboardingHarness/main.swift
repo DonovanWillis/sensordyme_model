@@ -56,6 +56,7 @@ func run() async throws {
         let login = (secret("--account-file") ?? "").split(separator: "\n").map(String.init)
         guard login.count == 2 else { throw HarnessError(description: "--account-file must hold email and password lines") }
         try await http.signIn(email: login[0], password: login[1])
+        await http.learnBackendID()
         account = http
     }
     let flow = SetupFlow(ble: ble, localLink: nil, account: account)
@@ -114,7 +115,8 @@ func run() async throws {
         flow.send(ssid: ssid, password: psk)
         try await waitFor("the join outcome", timeout: 40) {
             switch flow.state {
-            case .associating, .enteringClaimCode, .waitingForDevice, .choosingMode, .failed, .choosingNetwork, .finished,
+            case .associating, .claimCodeOffered, .enteringClaimCode, .claimingAutomatically, .waitingForDevice,
+                 .choosingMode, .failed, .choosingNetwork, .finished,
                  .enteringSetupCode:
                 return true
             default: return false
@@ -131,7 +133,9 @@ func run() async throws {
         try await proveExpecting(code, proven: true)
         try await sendAndWaitForJoin()
         evidence.check(joined(), "the device joined the network")
-        evidence.check(mitm.authWrites() == ["hello", "proof", "creds"], "hello, proof, creds on the auth characteristic",
+        // `bind` (sd-bind-v1 backend?) may sit between proof and creds.
+        evidence.check(mitm.authWrites().filter { $0 != "bind" } == ["hello", "proof", "creds"],
+                       "hello, proof, (bind,) creds on the auth characteristic",
                        mitm.authWrites().joined(separator: ","))
         evidence.check(mitm.writes.allSatisfy { $0.0 != .credentials }, "nothing on the plain credential characteristic")
 
@@ -143,11 +147,22 @@ func run() async throws {
         evidence.check(joined(), "the device joined the network")
         try await waitFor("the account step", timeout: 20) {
             switch flow.state {
-            case .enteringClaimCode, .waitingForDevice, .choosingMode, .failed: return true
+            case .claimCodeOffered, .enteringClaimCode, .waitingForDevice, .choosingMode, .failed: return true
             default: return false
             }
         }
-        if scenario == "first-time" {
+        let attested = flow.transitions.contains { $0.to == .claimingAutomatically }
+        if scenario == "first-time", attested {
+            // sd-claim-v1: the device vouched during setup and the claim went
+            // through with no code typed (docs/PAIRING_BACKEND_BINDING.md §6.2).
+            evidence.check(flow.transitions.contains { $0.from == .claimingAutomatically && $0.event == .claimed },
+                           "a new device is added by its own attestation, no claim code")
+        } else if scenario == "first-time" {
+            // A device that cannot vouch (older software): the claim code is
+            // offered behind "Enter a claim code instead", never unasked.
+            evidence.check(isState { if case .claimCodeOffered = $0 { return true }; return false },
+                           "a device that can't vouch is offered the claim code")
+            flow.chooseClaimCode()
             evidence.check(isState { if case .enteringClaimCode = $0 { return true }; return false },
                            "a new device has to be claimed")
             // A wrong claim code first: refused by the server, and said so.
@@ -201,7 +216,7 @@ func run() async throws {
         }
         evidence.check(problem?.contains("setup code was wrong") == true, "the device's refusal is shown", problem ?? "")
         evidence.check(ble.proofRejection?.kind == .wrongCode, "kind: wrong code")
-        evidence.check(mitm.authWrites() == ["hello", "proof"], "no credentials were sent", mitm.authWrites().joined(separator: ","))
+        evidence.check(mitm.authWrites().filter { $0 != "bind" } == ["hello", "proof"], "no credentials were sent", mitm.authWrites().joined(separator: ","))
         try await proveExpecting(code, proven: true)
         evidence.check(true, "the right code then works on the same link")
 
