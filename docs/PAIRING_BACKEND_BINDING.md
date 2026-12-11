@@ -74,30 +74,40 @@ Same HKDF salt and `kid` derivation as `sd-auth-v1` (`core/command_auth.py`).
 At most 3 attestations per PoP session; challenge must be 64 lowercase hex.
 `{"t":"error","code":"no_cloud_key"}` when the device has no `cloud.device_key`.
 
-### 4.3 Wire framing (decided 2026-12-11)
+### 4.3 Wire framing (final, 2026-12-11; supersedes the earlier §4.3 draft)
 
-Mirrors the existing `enroll` message in `services/ble_pop.py` (`{"op": ...}`
-envelopes, no counters):
+Framed like the existing `creds` message in `services/ble_pop.py`:
 
 ```
-phone  -> {"op":"backend?","iv":b64(12),"ct":b64(ct||tag)}   plaintext {"t":"backend?"}                aad = b"sd-bind-v1|query"        + T
-device -> {"op":"backend","iv","ct"}                          plaintext {"t":"backend",...§4.1}         aad = b"sd-bind-v1|backend"      + T
-phone  -> {"op":"attest","iv","ct"}                           plaintext {"t":"attest","challenge"}      aad = b"sd-claim-v1|attest"      + T
-device -> {"op":"attestation","iv","ct"}                      plaintext {"t":"attestation",...§4.2}     aad = b"sd-claim-v1|attestation" + T
+phone  -> {"op":"bind","iv":b64(12),"ct":b64(AES-256-GCM(K_enc, iv, P, aad = b"sd-bind-v1|request"  || T))}
+device -> {"op":"bound","iv":b64(12),"ct":b64(AES-256-GCM(K_enc, iv, R, aad = b"sd-bind-v1|response" || T))}
+P = canonical {"n":1,"t":"backend?"}   or   {"challenge":"<64 lowercase hex>","n":2,"t":"attest"}
+R = the §4.1 / §4.2 reply object plus "n" echoed, or {"t":"error","code":c,"n":n}
+    c in {no_cloud_key, bad_challenge, attest_limit, replayed, unknown_request}
+canonical = json.dumps(obj, sort_keys=True, separators=(",",":"), ensure_ascii=False).encode()
 ```
 
-AES-256-GCM with the session's K_enc, T = the PoP transcript, plaintext =
-`json.dumps(obj, sort_keys=True, separators=(",",":"), ensure_ascii=False)`.
-Errors stay plaintext `{"op":"error","error":"not_proven"|"no_cloud_key"|"unsupported",...}`.
-An older device answering `malformed`/unknown op means "not supported": the app
-falls back to the typed claim code.
+* `n`: integer >= 1, strictly increasing per PoP session; the device refuses
+  `n <= last` (`replayed`); the phone checks the echoed `n`.
+* No proven session: plaintext `{"op":"error","error":"not_proven","message":...}`.
+  A `ct` that fails authentication: plaintext `{"op":"error","error":"malformed"}`.
+  An older device (unknown op) or `auth: legacy` (no 5d1e0007): "not supported",
+  the app falls back to the typed claim code.
+* Accepted in every state that holds a proven session (`proven`,
+  `credentials_received`, `applied`, `failed`); never changes state.
+* Timing: `proven` expires 120 s without credentials; after a successful join
+  outside the reconfigure window Bluetooth closes ~10 s later. **Phone order:**
+  right after `proven`, before sending Wi-Fi credentials: `backend?` → verify →
+  bind; if signed in, `/v1/claims/challenge` → `attest`; hold the attestation;
+  after join + association, on `needsClaim` POST `/v1/claims/attested`.
 
-Accepted in `proven` **and** `applied` (keys are still live; lets a phone that
-kept the link open retry). **Order on the phone:** while `proven` and before
-sending Wi-Fi credentials: `backend?` → verify → bind; if signed in,
-`/v1/claims/challenge` → `attest`, and hold the attestation. After join and
-association, `needsClaim` → `/v1/claims/attested` with the held attestation. A
-spent challenge for an already-owned device is harmless.
+### 4.4 Backend id is signed (device side, §3)
+
+`/v1/ingest` responses to a request that carried a nonce add `"backend_id"` and
+`"backend_auth": {"v":"sd-bind-v1","kid","rn","id","sig"}`,
+`sig = HMAC-SHA256(sd-auth-v1 command-mac key, "sd-bind-v1\nbackend\n<kid>\n<rn>\n<id>")`
+(`rn` = the request nonce). The device verifies before writing
+`data/backend_binding.json`. Legacy responses are unchanged.
 
 ## 5. Backend endpoints (session-authenticated, `X-SD-Session`/bearer as today)
 
