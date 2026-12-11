@@ -425,6 +425,9 @@ class _Session:
     #: sd-bind-v1: the last request number accepted, and attestations given.
     bind_n: int = 0
     attestations: int = 0
+    #: The transport's id for the phone that said hello (a BlueZ device path), or
+    #: None when the transport cannot tell phones apart. See `disconnected`.
+    peer: Optional[str] = None
 
 
 @dataclass
@@ -458,6 +461,8 @@ class PopAuthenticator:
         self._session: Optional[_Session] = None
         self._failures = 0
         self._locked_until = 0.0
+        #: The transport id of the phone whose write is being handled.
+        self._writer: Optional[str] = None
         self.history: list[tuple[State, State, str]] = []
 
     # -------------------------------------------------------------- transitions
@@ -500,9 +505,33 @@ class PopAuthenticator:
             self._go(State.APPLIED if ok else State.FAILED, "join succeeded" if ok else "join failed")
 
     # -------------------------------------------------------------- messages
-    def handle(self, data: bytes) -> Reply:
-        """Answer one write on the auth characteristic. Never raises on input."""
+    def disconnected(self, peer: Optional[str] = None) -> bool:
+        """The phone `peer` lost its Bluetooth link. True if that ended the session.
+
+        A phone that proved the code and then dropped the link (out of range, app
+        killed) used to leave the device PROVEN, refusing every new hello as
+        `busy` until proven_ttl_s ran out: a retry was impossible for two
+        minutes. Only the disconnect of the phone that holds the session ends
+        it -- a bystander connecting and leaving changes nothing -- and the
+        wrong-code counter and lockout are kept: reconnecting is no way to
+        reset them. A join already handed over (CREDENTIALS_RECEIVED) runs on.
+        """
         self.tick()
+        session = self._session
+        if session is None or session.peer != peer:
+            return False
+        if self.state not in (State.CHALLENGED, State.PROVEN, State.APPLIED, State.FAILED):
+            return False
+        self._go(State.ADVERTISING, "phone disconnected")  # drops the session and its keys
+        return True
+
+    def handle(self, data: bytes, peer: Optional[str] = None) -> Reply:
+        """Answer one write on the auth characteristic. Never raises on input.
+
+        `peer`: the transport's id for the writing phone (see `disconnected`).
+        """
+        self.tick()
+        self._writer = peer
         if len(data) > MAX_MESSAGE_BYTES:
             return _error("malformed", "message too long")
         try:
@@ -652,7 +681,7 @@ class PopAuthenticator:
         nonce_device = self.rng(NONCE_BYTES)
         keys = session_keys(self._code_key, self.device_id, nonce_app, nonce_device)
         self._go(State.CHALLENGED, "hello")
-        self._session = _Session(nonce_app, nonce_device, keys, self.clock())
+        self._session = _Session(nonce_app, nonce_device, keys, self.clock(), peer=self._writer)
         return Reply({"op": "challenge", "v": PROTOCOL_VERSION, "id": self.device_id, "nd": b64e(nonce_device)})
 
     def _proof(self, msg: dict) -> Reply:
