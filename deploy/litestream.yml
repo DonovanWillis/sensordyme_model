@@ -1,0 +1,18 @@
+# INACTIVE TEMPLATE: nothing reads this file yet. Turning on off-site
+# replication needs the owner to choose a provider and create a bucket and a
+# scoped token (docs/BACKUP.md). Credentials come from Fly secrets
+# (LITESTREAM_ACCESS_KEY_ID / LITESTREAM_SECRET_ACCESS_KEY), never this file.
+#
+# Litestream 0.5 allows one replica per database.
+dbs:
+  - path: /data/sensordyme.db
+    replica:
+      type: s3
+      bucket: REPLACE-WITH-PRIVATE-BUCKET
+      path: sensordyme-api
+      # Cloudflare R2: https://<account-id>.r2.cloudflarestorage.com
+      # Backblaze B2:  https://s3.<region>.backblazeb2.com  (and force-path-style: true)
+      endpoint: REPLACE-WITH-ENDPOINT
+      region: auto
+      # How long to keep point-in-time history.
+      retention: 168h
