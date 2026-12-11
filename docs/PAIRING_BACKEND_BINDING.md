@@ -74,10 +74,35 @@ Same HKDF salt and `kid` derivation as `sd-auth-v1` (`core/command_auth.py`).
 At most 3 attestations per PoP session; challenge must be 64 lowercase hex.
 `{"t":"error","code":"no_cloud_key"}` when the device has no `cloud.device_key`.
 
+### 4.3 Wire framing (decided 2026-12-11)
+
+Mirrors the existing `enroll` message in `services/ble_pop.py` (`{"op": ...}`
+envelopes, no counters):
+
+```
+phone  -> {"op":"backend?","iv":b64(12),"ct":b64(ct||tag)}   plaintext {"t":"backend?"}                aad = b"sd-bind-v1|query"        + T
+device -> {"op":"backend","iv","ct"}                          plaintext {"t":"backend",...§4.1}         aad = b"sd-bind-v1|backend"      + T
+phone  -> {"op":"attest","iv","ct"}                           plaintext {"t":"attest","challenge"}      aad = b"sd-claim-v1|attest"      + T
+device -> {"op":"attestation","iv","ct"}                      plaintext {"t":"attestation",...§4.2}     aad = b"sd-claim-v1|attestation" + T
+```
+
+AES-256-GCM with the session's K_enc, T = the PoP transcript, plaintext =
+`json.dumps(obj, sort_keys=True, separators=(",",":"), ensure_ascii=False)`.
+Errors stay plaintext `{"op":"error","error":"not_proven"|"no_cloud_key"|"unsupported",...}`.
+An older device answering `malformed`/unknown op means "not supported": the app
+falls back to the typed claim code.
+
+Accepted in `proven` **and** `applied` (keys are still live; lets a phone that
+kept the link open retry). **Order on the phone:** while `proven` and before
+sending Wi-Fi credentials: `backend?` → verify → bind; if signed in,
+`/v1/claims/challenge` → `attest`, and hold the attestation. After join and
+association, `needsClaim` → `/v1/claims/attested` with the held attestation. A
+spent challenge for an already-owned device is harmless.
+
 ## 5. Backend endpoints (session-authenticated, `X-SD-Session`/bearer as today)
 
 * `POST /v1/claims/challenge` → `{"challenge": <64 hex>, "expires_at": <unix s>}`.
-  Stored server-side bound to the user id; TTL 180 s; single use; at most 5 open
+  Stored server-side bound to the user id; TTL 300 s (covers a 120 s join plus association); single use; at most 5 open
   per user (oldest dropped).
 * `POST /v1/claims/attested` body `{"device_id", "kid", "challenge", "tag"}`:
   1. challenge exists, belongs to this user, unexpired, unused → else 400
@@ -128,7 +153,7 @@ At most 3 attestations per PoP session; challenge must be 64 lowercase hex.
 ## 8. Security notes
 
 * Nothing new is secret on the air: `backend` is inside the PoP channel; the
-  claim tag is bound to a single-use, user-bound, 180 s challenge, so a captured
+  claim tag is bound to a single-use, user-bound, 300 s challenge, so a captured
   attestation cannot claim for another user or be replayed.
 * Possession of the setup code (physical label) is what authorises the claim —
   the same trust as the printed claim code it replaces, with the device key
