@@ -316,3 +316,37 @@ per-video replays go to `evaluation/fall_eval/` there and never into the repo.
 
 `dataops/download.fetch` gained an optional `part_name`. Without it, concurrent downloads that
 share a basename (`classes.txt`) would collide on one `.part` file.
+
+## 8. Addendum (2026-12-10, second round): threshold x stillness grid
+
+Rule fixed before running: highest tuning sensitivity with tuning false alarms no
+higher than baseline (0); ties to fewer false alarms, then the higher threshold;
+only the winner is scored on the held-out subjects.
+
+| Variant (tune split, 67 falls, 0.173 h ADL) | Sensitivity | ADL false alarms | Latency p50 |
+|---|---|---|---|
+| baseline (drop 0.6, stillness 1.5 s) | 24/67 = 0.358 | 0 | 2.6 s |
+| drop 0.4 (stillness 1.5 s) | 38/67 = 0.567 | 0 | 2.5 s |
+| drop 0.4, stillness 2.0 / 2.5 / 3.0 s | 33 / 27 / 19 of 67 | 0 / 0 / 0 | 3.0 / 3.5 / 3.8 s |
+| drop 0.45, stillness 2.0 / 2.5 / 3.0 s | 32 / 26 / 18 of 67 | 0 / 0 / 0 | 3.0 / 3.5 / 3.8 s |
+| drop 0.5, stillness 2.0 / 2.5 / 3.0 s | 23 / 18 / 12 of 67 | 0 / 0 / 0 | 3.1 / 3.5 / 3.8 s |
+
+The winner is again drop 0.4, already held out in section 6 (more falls, more
+false alarms), so nothing ships. Two findings this round adds:
+
+* The tuning ADLs produce **no false alarms for any variant**, so this split
+  cannot rank candidates on the axis that matters; the held-out false alarms
+  (going to bed, a push-up) are the only signal, and there are five of them.
+* Longer stillness lowers measured sensitivity largely because the clips END
+  (median 4 s after the fall): a 3 s stillness requirement is censored by the
+  clip, not necessarily missed in a real home. These datasets cannot measure it.
+
+**What would settle it:** hours (not minutes) of consented, continuous ADL
+footage from the real camera position (lying down, getting into bed, exercise,
+playing on the floor), plus falls that are followed by realistic time on the
+floor. Until then the shipping threshold stays at 0.6, the measured 39 %
+real-footage sensitivity is the honest number, and a more sensitive setting
+(0.4: 26 -> 32 of 62 held-out falls, 3 -> 5 held-out false alarms) is an owner
+decision about which error to prefer. Note the held-out subjects have now been
+used for one decision (drop 0.4); a future candidate should be judged on new
+subjects or new footage.

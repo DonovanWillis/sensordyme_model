@@ -21,6 +21,12 @@ CONFIG_VARIANTS: dict[str, dict] = {
     "drop_0.4": {"drop_velocity_threshold": 0.4},
     "drop_0.3": {"drop_velocity_threshold": 0.3},
 }
+# Lower drop threshold PAIRED with a longer required stillness (2026-12-10, second
+# round): the drop threshold is where most misses are; the stillness requirement is
+# what separates a fall from deliberately lying down. Selected on --split tune only.
+for _d in (0.4, 0.45, 0.5):
+    for _s in (2.0, 2.5, 3.0):
+        CONFIG_VARIANTS[f"drop_{_d}_still_{_s}"] = {"drop_velocity_threshold": _d, "stillness_duration_s": _s}
 #: Variants that need experiments/entry_variants.patch applied.
 PATCH_VARIANTS: dict[str, dict] = {}
 # Posture-transition entry grid: window (s) x minimum sustained upright (s).
