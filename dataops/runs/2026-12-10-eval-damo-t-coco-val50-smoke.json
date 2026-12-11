@@ -1,0 +1,28 @@
+{
+ "schema": "sensordyme.training_run/1",
+ "run_id": "2026-12-10-eval-damo-t-coco-val50-smoke",
+ "purpose": "research",
+ "ships": false,
+ "code_revision": "the commit that adds dataops/predict_coco.py",
+ "model": {
+  "arch": "damo-yolo-t (damoyolo_tinynasL20_T, Hailo Model Zoo 2022-12-19, float ONNX, CPU)",
+  "init_weights_sha256": "02d7ef7f35da6abfecdf2e04505b560451eb2dd9eff1cf335ab8e5370c126657",
+  "output_weights_sha256": null,
+  "note": "no training: the evaluation record of the curation workflow smoke test"
+ },
+ "datasets": [
+  {
+   "name": "coco2017",
+   "version": "val",
+   "list_sha256": "ad5bb3837578c64cd55897c30976e85d6350f2a3d3bb90fd9cde1634174b2460",
+   "subset": "commercial_safe",
+   "subset_ids_sha256": "c2420bb741bad4297fc648e693bd168c85ac16021e4f2649f6dcbdae8210fb60",
+   "used_for": ["eval"],
+   "selection": "first 50 ids of the subset (python -m dataops.predict_coco --limit 50)"
+  }
+ ],
+ "config": {"variant": "offset0_multilabel", "conf_floor": 0.05, "iou": 0.5, "classes": ["person", "cell phone"]},
+ "seed": 0,
+ "hardware": "Apple M5 (CPU)",
+ "results": {"mAP_50_95": 0.4947, "tp": 245, "fp": 669, "fn": 18}
+}
