@@ -122,3 +122,23 @@ def test_device_config_reaches_the_tracker_and_a_typo_never_stops_the_device():
     assert bad.tracker.motion is True and "motoin" in (bad.tracking_config_error or "")
     worse = pc.PerceptionEngine(tracking={"tentative_patience": 0})
     assert worse.tracker.tentative_patience == 1 and worse.tracking_config_error
+
+
+def test_person_tracker_motion_keeps_crossing_people_apart_through_a_gap():
+    from core.keypoints import from_detection_box
+    from core.tracking import PersonTracker
+
+    def run(tracker):
+        firsts = set()
+        for k in range(40):
+            if 19 <= k <= 21:
+                tracker.update([], k * 0.1)
+                continue
+            a, b = _person(100 + 30 * k, 600), _person(1300 - 30 * k, 610)
+            tracked = tracker.update([from_detection_box(a), from_detection_box(b)], k * 0.1)
+            left = min(tracked, key=lambda t: t.skeleton.center_of_mass()[0] if k < 20 else -t.skeleton.center_of_mass()[0])
+            firsts.add(left.track_id)
+        return firsts
+
+    assert len(run(PersonTracker())) == 1
+    assert len(run(PersonTracker(motion=False))) > 1

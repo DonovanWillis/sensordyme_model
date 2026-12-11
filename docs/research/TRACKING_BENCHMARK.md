@@ -75,5 +75,8 @@ With the detector also returning boxes down to 0.10, F gives 66 switches (A:
 * Pi 5 latency not measured (Pi unreachable). On the Mac the new default costs
   ~0.1 ms per detector run; even 5x slower on the Pi is ~0.5 ms against a
   detector run of tens of milliseconds.
-* PersonTracker (occupancy) and BoxTracker (hands, baby items) are unchanged;
-  they keep their documented greedy centroid behaviour.
+* PersonTracker (occupancy's per-person lingering identity) got the same damped
+  motion prediction (rows P1 -> P2: switches 271 -> 207, IDF1 0.782 -> 0.827,
+  continuity 0.765 -> 0.800, misses unchanged; its many "false tracks" are by
+  design: it has no confirmation step, lingering needs 30 s of dwell). BoxTracker
+  (hands, baby items) is unchanged.

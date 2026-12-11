@@ -48,6 +48,9 @@ class TrackedPerson:
     hits: int = 1
     #: Recent centroids, for velocity and for anything wanting a short history.
     trail: list[tuple[float, float, float]] = field(default_factory=list)
+    #: Filtered centroid velocity (units/s), when the tracker predicts motion.
+    vx: float = 0.0
+    vy: float = 0.0
 
     @property
     def age_s(self) -> float:
@@ -85,9 +88,16 @@ class PersonTracker:
         self,
         max_distance: float = MAX_MATCH_DISTANCE_TORSO,
         lost_grace_s: float = LOST_GRACE_S,
+        motion: bool = True,
     ) -> None:
         self.max_distance = max_distance
         self.lost_grace_s = lost_grace_s
+        #: Compare each track at its predicted centroid (damped constant velocity,
+        #: see the MOTION_* notes below). Benchmarked 2026-12-10 on the synthetic
+        #: scenes (docs/research/TRACKING_BENCHMARK.md): identity switches
+        #: 271 -> 207, IDF1 0.782 -> 0.827, misses unchanged.
+        self.motion = bool(motion)
+        self._now = 0.0
         self._tracks: dict[int, TrackedPerson] = {}
         self._next_id = 1
 
@@ -106,6 +116,7 @@ class PersonTracker:
     def update(self, skeletons: list[Skeleton], now: Optional[float] = None) -> list[TrackedPerson]:
         """Match this frame's skeletons to existing tracks; return the matched set."""
         now = time.monotonic() if now is None else now
+        self._now = now
         self._retire(now)
 
         # Only skeletons with a usable centroid can be matched at all.
@@ -135,6 +146,14 @@ class PersonTracker:
                 continue
             skeleton, centroid = by_identity[skeleton_key]
             track = self._tracks[track_id]
+            if self.motion and track.trail:
+                t0, x0, y0 = track.trail[-1]
+                dt = now - t0
+                if dt > 1e-6:
+                    h = _damped(dt)
+                    px, py = x0 + track.vx * h, y0 + track.vy * h
+                    track.vx += MOTION_BETA * (centroid[0] - px) / dt
+                    track.vy += MOTION_BETA * (centroid[1] - py) / dt
             track.skeleton = skeleton
             track.last_seen = now
             track.hits += 1
@@ -167,6 +186,9 @@ class PersonTracker:
         previous = track.centroid
         if previous is None:
             return None
+        if self.motion:
+            h = _damped(max(0.0, self._now - track.last_seen))
+            previous = (previous[0] + track.vx * h, previous[1] + track.vy * h)
         # Scale by whichever torso is measurable; a person mid-fall may have a
         # foreshortened one, and using the larger is the forgiving choice.
         torso = max(

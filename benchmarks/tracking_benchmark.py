@@ -46,6 +46,23 @@ class _ObjectTrackerAdapter:
         return {i: d[1] for i, d in zip(ids, dets, strict=True) if i is not None and i in confirmed}
 
 
+class _PersonTrackerAdapter:
+    """occupancy's per-person tracker (lingering identity), fed box-derived skeletons as occupancy does."""
+
+    def __init__(self, **kw) -> None:
+        from core.tracking import PersonTracker
+
+        self.tracker = PersonTracker(**kw)
+
+    def update(self, dets: list[Det], now: float) -> dict[int, tuple]:
+        from core.keypoints import from_detection_box
+
+        skeletons = [from_detection_box(box) for _label, box, _conf in dets if _label == "person"]
+        boxes = {id(s): box for s, (_l, box, _c) in zip(skeletons, dets, strict=False)}
+        return {t.track_id: boxes[id(t.skeleton)] for t in self.tracker.update(skeletons, now)
+                if id(t.skeleton) in boxes}
+
+
 class _SupervisionByteTrack:
     def __init__(self, rate_hz: float) -> None:
         import supervision as sv
@@ -83,6 +100,8 @@ def candidates(rate_hz: float) -> dict[str, Callable[[], object]]:
         "F + motion + tentative patience 1 (NEW DEFAULT)": a(motion=True, tentative_patience=1),
         "G + motion + two-stage + tentative patience 1": a(motion=True, two_stage=True, tentative_patience=1),
     }
+    out["P1 PersonTracker (occupancy lingering), previous"] = lambda: _PersonTrackerAdapter(motion=False)
+    out["P2 PersonTracker + motion (NEW DEFAULT)"] = lambda: _PersonTrackerAdapter(motion=True)
     try:
         import supervision  # noqa: F401
 
