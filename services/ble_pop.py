@@ -20,6 +20,13 @@ Protocol (all bytes base64 in JSON on the auth characteristic, 5d1e0007):
     app   -> {"op":"creds","iv":<12 bytes>,"ct": AES-256-GCM(K_enc, iv, {"ssid","psk"}, aad="wifi-credentials" || T)}
     device-> {"op":"accepted"}; the join outcome follows on the status characteristic as before.
 
+Inside a proven session the phone may also ask which backend the device reports
+to and for a claim attestation (sd-bind-v1 / sd-claim-v1,
+docs/PAIRING_BACKEND_BINDING.md §4): {"op":"bind","iv","ct"} answered by
+{"op":"bound","iv","ct"}, both AES-256-GCM under K_enc with their own AAD labels
+and a strictly increasing request number `n`. Vectors:
+tests/fixtures/sd_bind_claim_vectors.json.
+
 Why these choices (established primitives only, all from `cryptography`):
   * Both nonces and the device id are in every key and tag, so a recorded
     session cannot be replayed, and a proof for one device or one session is
@@ -328,6 +335,49 @@ def open_enrolled(keys: SessionKeys, iv: bytes, ciphertext: bytes) -> Optional[d
     return doc if isinstance(doc, dict) else None
 
 
+#: sd-bind-v1 / sd-claim-v1 inside a proven session (docs/PAIRING_BACKEND_BINDING.md §4).
+BIND_REQUEST_AAD = b"sd-bind-v1|request"
+BIND_RESPONSE_AAD = b"sd-bind-v1|response"
+#: Attestations one PoP session may obtain (§4.2).
+MAX_ATTESTATIONS = 3
+#: The largest n a phone may send (it only has to be strictly increasing).
+MAX_BIND_N = 2 ** 31
+
+
+def _seal(keys: SessionKeys, aad: bytes, obj: dict, iv: bytes) -> bytes:
+    _, _, aesgcm, _, _ = _crypto()
+    return aesgcm(keys.enc).encrypt(iv, _canonical(obj), aad + keys.transcript)
+
+
+def _open(keys: SessionKeys, aad: bytes, iv: bytes, ciphertext: bytes) -> Optional[dict]:
+    from cryptography.exceptions import InvalidTag
+
+    _, _, aesgcm, _, _ = _crypto()
+    try:
+        doc = json.loads(aesgcm(keys.enc).decrypt(iv, ciphertext, aad + keys.transcript))
+    except (InvalidTag, ValueError, UnicodeDecodeError):
+        return None
+    return doc if isinstance(doc, dict) else None
+
+
+def seal_bind_request(keys: SessionKeys, request: dict, iv: bytes) -> bytes:
+    """The phone's half: {"n", "t": "backend?"} or {"n", "t": "attest", "challenge"}, sealed."""
+    return _seal(keys, BIND_REQUEST_AAD, request, iv)
+
+
+def open_bind_request(keys: SessionKeys, iv: bytes, ciphertext: bytes) -> Optional[dict]:
+    return _open(keys, BIND_REQUEST_AAD, iv, ciphertext)
+
+
+def seal_bind_response(keys: SessionKeys, reply: dict, iv: bytes) -> bytes:
+    return _seal(keys, BIND_RESPONSE_AAD, reply, iv)
+
+
+def open_bind_response(keys: SessionKeys, iv: bytes, ciphertext: bytes) -> Optional[dict]:
+    """The phone's half: the device's sealed answer (it must check the echoed n)."""
+    return _open(keys, BIND_RESPONSE_AAD, iv, ciphertext)
+
+
 def b64e(data: bytes) -> str:
     return base64.b64encode(data).decode("ascii")
 
@@ -372,6 +422,12 @@ class _Session:
     keys: SessionKeys
     at: float
     enrolled: bool = False
+    #: sd-bind-v1: the last request number accepted, and attestations given.
+    bind_n: int = 0
+    attestations: int = 0
+    #: The transport's id for the phone that said hello (a BlueZ device path), or
+    #: None when the transport cannot tell phones apart. See `disconnected`.
+    peer: Optional[str] = None
 
 
 @dataclass
@@ -391,6 +447,12 @@ class PopAuthenticator:
     #: M12: (public_key_b64u, name) -> the LocalAuthority's enrolment reply, or raises.
     #: None: this device has no local access and answers `enroll` with an error.
     enroller: Optional[Callable[[str, str], dict]] = None
+    #: sd-bind-v1: () -> {"url", "backend_id", "seen_at"} (each may be None), the
+    #: backend this device reports to (cloud.base_url + data/backend_binding.json).
+    #: None: a local-only device, answered with url/backend_id null.
+    backend_info: Optional[Callable[[], dict]] = None
+    #: sd-claim-v1: () -> cloud.device_key, or None (answered `no_cloud_key`).
+    cloud_key: Optional[Callable[[], Optional[str]]] = None
 
     def __post_init__(self) -> None:
         self._code_key = derive_code_key(normalize_setup_code(self.setup_code), self.device_id)
@@ -399,6 +461,8 @@ class PopAuthenticator:
         self._session: Optional[_Session] = None
         self._failures = 0
         self._locked_until = 0.0
+        #: The transport id of the phone whose write is being handled.
+        self._writer: Optional[str] = None
         self.history: list[tuple[State, State, str]] = []
 
     # -------------------------------------------------------------- transitions
@@ -441,9 +505,33 @@ class PopAuthenticator:
             self._go(State.APPLIED if ok else State.FAILED, "join succeeded" if ok else "join failed")
 
     # -------------------------------------------------------------- messages
-    def handle(self, data: bytes) -> Reply:
-        """Answer one write on the auth characteristic. Never raises on input."""
+    def disconnected(self, peer: Optional[str] = None) -> bool:
+        """The phone `peer` lost its Bluetooth link. True if that ended the session.
+
+        A phone that proved the code and then dropped the link (out of range, app
+        killed) used to leave the device PROVEN, refusing every new hello as
+        `busy` until proven_ttl_s ran out: a retry was impossible for two
+        minutes. Only the disconnect of the phone that holds the session ends
+        it -- a bystander connecting and leaving changes nothing -- and the
+        wrong-code counter and lockout are kept: reconnecting is no way to
+        reset them. A join already handed over (CREDENTIALS_RECEIVED) runs on.
+        """
         self.tick()
+        session = self._session
+        if session is None or session.peer != peer:
+            return False
+        if self.state not in (State.CHALLENGED, State.PROVEN, State.APPLIED, State.FAILED):
+            return False
+        self._go(State.ADVERTISING, "phone disconnected")  # drops the session and its keys
+        return True
+
+    def handle(self, data: bytes, peer: Optional[str] = None) -> Reply:
+        """Answer one write on the auth characteristic. Never raises on input.
+
+        `peer`: the transport's id for the writing phone (see `disconnected`).
+        """
+        self.tick()
+        self._writer = peer
         if len(data) > MAX_MESSAGE_BYTES:
             return _error("malformed", "message too long")
         try:
@@ -461,6 +549,8 @@ class PopAuthenticator:
             return self._creds(msg)
         if op == "enroll":
             return self._enroll(msg)
+        if op == "bind":
+            return self._bind(msg)
         return _error("malformed", "unknown op")
 
     def _enroll(self, msg: dict) -> Reply:
@@ -494,6 +584,89 @@ class PopAuthenticator:
         return Reply({"op": "enrolled", "iv": b64e(reply_iv), "ct": b64e(seal_enrolled(session.keys, reply,
                                                                                          reply_iv))})
 
+    #: States holding a proven session, where sd-bind-v1 requests are answered (§4.3).
+    _BIND_STATES = frozenset({State.PROVEN, State.CREDENTIALS_RECEIVED, State.APPLIED, State.FAILED})
+
+    def _bind(self, msg: dict) -> Reply:
+        """sd-bind-v1 / sd-claim-v1: `backend?` and `attest`, sealed to the proven session.
+
+        Never changes state. Refused (plaintext `not_proven`) unless the session
+        was proven. Every authenticated request consumes its number `n`, which
+        must exceed the last one, so a replayed request is refused (`replayed`).
+        """
+        iv = _b64d(msg.get("iv"), GCM_IV_BYTES)
+        ciphertext = _b64d(msg.get("ct"))
+        if iv is None or ciphertext is None or len(ciphertext) <= 16:
+            return _error("malformed", "iv must be 12 bytes and ct non-empty")
+        session = self._session
+        if self.state not in self._BIND_STATES or session is None:
+            return _error("not_proven", f"this needs a proof first (setup is {self.state.value})")
+        request = open_bind_request(session.keys, iv, ciphertext)
+        n = request.get("n") if request is not None else None
+        if request is None or type(n) is not int or not 1 <= n <= MAX_BIND_N:
+            return _error("malformed", "request did not authenticate")
+        if n <= session.bind_n:
+            return self._bound(session, {"t": "error", "code": "replayed", "n": n})
+        session.bind_n = n
+        kind = request.get("t")
+        if kind == "backend?":
+            return self._bound(session, {**self._backend_reply(), "n": n})
+        if kind == "attest":
+            return self._bound(session, {**self._attest_reply(session, request.get("challenge")), "n": n})
+        return self._bound(session, {"t": "error", "code": "unknown_request", "n": n})
+
+    def _bound(self, session: _Session, reply: dict) -> Reply:
+        iv = self.rng(GCM_IV_BYTES)
+        return Reply({"op": "bound", "iv": b64e(iv), "ct": b64e(seal_bind_response(session.keys, reply, iv))})
+
+    def _device_key(self) -> tuple[Optional[str], Optional[str]]:
+        """(cloud.device_key, its kid), or (None, None) without a usable key."""
+        from core.command_auth import DeviceKey
+
+        try:
+            secret = self.cloud_key() if self.cloud_key is not None else None
+        except Exception:  # noqa: BLE001 - a key source that fails is a device without one
+            secret = None
+        if not secret:
+            return None, None
+        try:
+            return secret, DeviceKey(secret).kid
+        except ValueError:
+            return None, None
+
+    def _backend_reply(self) -> dict:
+        info: dict = {}
+        if self.backend_info is not None:
+            try:
+                info = self.backend_info() or {}
+            except Exception:  # noqa: BLE001 - unknown is an answer; a crash is not
+                info = {}
+        url = info.get("url") or None
+        backend_id = (info.get("backend_id") or None) if url else None
+        seen_at = info.get("seen_at") if backend_id else None
+        return {"t": "backend", "v": 1, "device_id": self.device_id, "kid": self._device_key()[1],
+                "url": url, "backend_id": backend_id,
+                "seen_at": int(seen_at) if isinstance(seen_at, (int, float)) and not isinstance(seen_at, bool)
+                else None}
+
+    def _attest_reply(self, session: _Session, challenge) -> dict:
+        from core.command_auth import DeviceKey, claim_tag, is_claim_challenge
+
+        if not is_claim_challenge(challenge):
+            return {"t": "error", "code": "bad_challenge"}
+        secret, kid = self._device_key()
+        if secret is None:
+            return {"t": "error", "code": "no_cloud_key"}
+        if session.attestations >= MAX_ATTESTATIONS:
+            return {"t": "error", "code": "attest_limit"}
+        try:
+            tag = claim_tag(DeviceKey(secret), self.device_id, challenge)
+        except ValueError:  # a device id outside SD-XXXXXXXX cannot be claimed this way
+            return {"t": "error", "code": "no_cloud_key"}
+        session.attestations += 1
+        return {"t": "attestation", "v": 1, "device_id": self.device_id, "kid": kid,
+                "challenge": challenge, "tag": tag}
+
     def _hello(self, msg: dict) -> Reply:
         if msg.get("v") != PROTOCOL_VERSION:
             return _error("unsupported_version", f"this device speaks v{PROTOCOL_VERSION}")
@@ -508,7 +681,7 @@ class PopAuthenticator:
         nonce_device = self.rng(NONCE_BYTES)
         keys = session_keys(self._code_key, self.device_id, nonce_app, nonce_device)
         self._go(State.CHALLENGED, "hello")
-        self._session = _Session(nonce_app, nonce_device, keys, self.clock())
+        self._session = _Session(nonce_app, nonce_device, keys, self.clock(), peer=self._writer)
         return Reply({"op": "challenge", "v": PROTOCOL_VERSION, "id": self.device_id, "nd": b64e(nonce_device)})
 
     def _proof(self, msg: dict) -> Reply:

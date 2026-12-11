@@ -128,6 +128,14 @@ _MODULE_REBUILD_FIRST_S = 30.0
 _MODULE_REBUILD_MAX_S = 600.0
 
 
+def _backend_info(uplink, base_url: str) -> dict:
+    """What `backend?` answers (docs/PAIRING_BACKEND_BINDING.md §4.1)."""
+    binding = uplink.backend_binding() if hasattr(uplink, "backend_binding") else None
+    return {"url": base_url.rstrip("/") or None,
+            "backend_id": binding["id"] if binding else None,
+            "seen_at": binding["seen_at"] if binding else None}
+
+
 @dataclass
 class _InferenceLoopState:
     """What one generation of the inference loop carries from pass to pass."""
@@ -720,6 +728,12 @@ class DeviceRuntime:
                 events_csv = str(logging_config.get("csv_path", "data/events.csv"))
                 cloud_cfg = {**cloud_cfg,
                              "spool_path": str(Path(events_csv).parent / "uplink_spool.jsonl")}
+            # sd-bind-v1 (docs/PAIRING_BACKEND_BINDING.md §3): the backend id this
+            # device has confirmed, told to a proven phone over Bluetooth.
+            if not cloud_cfg.get("binding_path"):
+                events_csv = str(logging_config.get("csv_path", "data/events.csv"))
+                cloud_cfg = {**cloud_cfg,
+                             "binding_path": str(Path(events_csv).parent / "backend_binding.json")}
             self.uplink = self._make_uplink(cloud_cfg)
             # M8.3: every event pushed carries what the alert policy did with it
             # and what the in-cabin outputs reported (docs/EVENT_PIPELINE.md).
@@ -778,6 +792,15 @@ class DeviceRuntime:
         )
         # M12: a phone that proves the setup code over Bluetooth may enrol for local access.
         self.provisioning.local_authority = self.local_authority
+        # sd-bind-v1 / sd-claim-v1: a proven phone may ask which backend this device
+        # reports to, and for an attestation under its device key. Only with a
+        # running uplink; otherwise the phone hears "local only" / no_cloud_key.
+        uplink = self.uplink
+        if uplink is not None:
+            device_key = str(cloud_cfg.get("device_key") or "")
+            base_url = str(cloud_cfg.get("base_url") or "")
+            self.provisioning.backend_info = lambda: _backend_info(uplink, base_url)
+            self.provisioning.cloud_key = lambda: device_key or None
 
         # Hardware HAL: null implementations today; health-visible either way.
         from hardware.hal import build_hardware

@@ -289,6 +289,9 @@ class BLEProvisioningServer:
     ) -> None:
         self._device_name = device_name
         self._on_auth = on_auth
+        #: Called with a phone's transport id when its link drops (set by the
+        #: provisioning service under proof of possession; see handle_disconnect).
+        self.on_disconnect: Optional[Callable[[Optional[str]], None]] = None
         #: The reply to the last auth write, served by reads of the auth characteristic.
         self._auth_reply = b"{}"
         self._auth_chrc = None
@@ -576,12 +579,25 @@ class BLEProvisioningServer:
             return False
         return dispatch_credentials(data, self._on_credentials)
 
-    def handle_auth_write(self, data: bytes) -> bytes:
-        """A write on the auth characteristic: hand it to the protocol, keep the reply for reads."""
+    def handle_disconnect(self, peer: Optional[str]) -> None:
+        """A central's link dropped (BlueZ Device1.Connected -> false). Never raises."""
+        callback = self.on_disconnect
+        if callback is None:
+            return
+        try:
+            callback(peer)
+        except Exception as exc:  # noqa: BLE001 - a protocol fault must not kill the GATT loop
+            log.error("BLE: disconnect handler failed: %s", type(exc).__name__)
+
+    def handle_auth_write(self, data: bytes, peer: Optional[str] = None) -> bytes:
+        """A write on the auth characteristic: hand it to the protocol, keep the reply for reads.
+
+        `peer` names the writing central (a BlueZ device path) when known.
+        """
         if self._on_auth is None:
             return b"{}"
         try:
-            reply = self._on_auth(data)
+            reply = self._on_auth(data) if peer is None else self._on_auth(data, peer)
         except Exception as exc:  # noqa: BLE001 - a protocol fault must not kill the GATT loop
             log.error("BLE: proof-of-possession handler failed: %s", type(exc).__name__)
             reply = b'{"op":"error","error":"internal"}'
@@ -625,12 +641,12 @@ class BLEProvisioningServer:
             return self._auth_reply
         return b"{}"
 
-    def gatt_write(self, uuid: str, data: bytes) -> None:
-        """One whole (reassembled) value written to `uuid`."""
+    def gatt_write(self, uuid: str, data: bytes, peer: Optional[str] = None) -> None:
+        """One whole (reassembled) value written to `uuid` (by central `peer`, when known)."""
         if uuid == CHAR_WIFI_CREDS_UUID:
             self.handle_credentials_write(data)
         elif uuid == CHAR_AUTH_UUID:
-            self.handle_auth_write(data)
+            self.handle_auth_write(data, peer)
         elif uuid == CHAR_COMMAND_UUID:
             self.handle_command_write(data)
 
@@ -736,6 +752,8 @@ class BLEProvisioningServer:
                 self.notifying = False
                 self._assembler = _WriteAssembler()
                 self._read_cache: Optional[bytes] = None
+                #: The central (BlueZ device path) behind the write being handled.
+                self.peer: Optional[str] = None
                 super().__init__(bus_, self.path)
 
             def properties(self):
@@ -776,6 +794,7 @@ class BLEProvisioningServer:
             def WriteValue(self, value, options):  # noqa: N802 - D-Bus/BlueZ method name
                 data = self._assembler.feed(bytes(value), int(options.get("offset", 0)))
                 if data is not None:
+                    self.peer = str(options.get("device") or "") or None
                     self.write_value(data)
 
             @dbus.service.method(GATT_CHRC_IFACE)
@@ -835,7 +854,7 @@ class BLEProvisioningServer:
                 return server.gatt_read(CHAR_AUTH_UUID, offset)
 
             def write_value(self, data):
-                server.gatt_write(CHAR_AUTH_UUID, data)
+                server.gatt_write(CHAR_AUTH_UUID, data, self.peer)
 
         class NetworksChrc(Characteristic):
             """Wi-Fi networks the DEVICE can see (see BLEProvisioningServer.read_networks)."""
@@ -968,6 +987,20 @@ class BLEProvisioningServer:
         )
         # Unregister the advertisement before the application, as before.
         managers.insert(0, (ad_manager, "UnregisterAdvertisement", advertisement.PATH))
+
+        # A central's link dropping ends a proof-of-possession session it holds
+        # (services/ble_pop.py PopAuthenticator.disconnected), so a phone that lost
+        # the link can pair again at once instead of meeting `busy` for minutes.
+        def _device_changed(interface, changed, _invalidated, path=None):
+            if interface == "org.bluez.Device1" and "Connected" in changed and not bool(changed["Connected"]):
+                self.handle_disconnect(str(path) if path else None)
+
+        try:
+            bus.add_signal_receiver(_device_changed, dbus_interface=DBUS_PROP_IFACE,
+                                    signal_name="PropertiesChanged", arg0="org.bluez.Device1",
+                                    path_keyword="path")
+        except Exception as exc:  # noqa: BLE001 - without it a dropped phone waits out proven_ttl_s
+            log.warning("BLE: cannot watch for disconnects (%s)", exc)
 
         glib.timeout_add(250, self._keep_running)
         log.info("BLE provisioning advertising as '%s'", self._device_name)

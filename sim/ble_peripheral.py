@@ -54,6 +54,7 @@ import binascii
 import contextlib
 import functools
 import ipaddress
+import itertools
 import json
 import os
 import shlex
@@ -308,7 +309,7 @@ class SimulatedGattServer(BLEProvisioningServer):
             if len(piece) < chunk:
                 return bytes(out)
 
-    def att_write(self, uuid: str, value: bytes, mtu: int) -> Optional[str]:
+    def att_write(self, uuid: str, value: bytes, mtu: int, peer: Optional[str] = None) -> Optional[str]:
         """A write with response as a phone performs it; an ATT error string, or None."""
         flags = self.flags(uuid) or ()
         if "write" not in flags:
@@ -324,11 +325,14 @@ class SimulatedGattServer(BLEProvisioningServer):
         for piece, offset in pieces:
             data = assembler.feed(piece, offset)
             if data is not None:
-                self.gatt_write(uuid, data)
+                self.gatt_write(uuid, data, peer)
         return None
 
 
 # ---------------------------------------------------------------------- the peripheral
+_CENTRAL_IDS = itertools.count(1)
+
+
 class _Central:
     """One connected phone-side client."""
 
@@ -339,6 +343,8 @@ class _Central:
         self.subscribed: set[str] = set()
         self._send_lock = threading.Lock()
         self.closed = False
+        #: Stands in for the BlueZ device path the device sees for this phone.
+        self.peer = f"/org/bluez/sim/dev_{next(_CENTRAL_IDS)}"
 
     def send(self, message: dict) -> None:
         if self.closed:
@@ -355,6 +361,7 @@ class _Central:
             self.connected = False
             self.subscribed.clear()
             self.send({"ev": "disconnected", "reason": reason})
+            self.peripheral.link_lost(self)
 
 
 class VirtualPeripheral:
@@ -418,6 +425,13 @@ class VirtualPeripheral:
         with self._centrals_lock:
             if central in self._centrals:
                 self._centrals.remove(central)
+
+    def link_lost(self, central: _Central) -> None:
+        """A connected central is gone: the device sees Device1.Connected -> false."""
+        server = self._server
+        if server is not None and server.is_alive():
+            with self.loop_lock:
+                server.handle_disconnect(central.peer)
 
     def handle(self, central: _Central, message: dict) -> None:
         """One request from a central. Every answer is a message; nothing raises."""
@@ -494,7 +508,7 @@ class VirtualPeripheral:
             return
         self.transcript.add("app->device", "write", char=name, value=redact(name, data))
         with self.loop_lock:
-            error = server.att_write(uuid, data, self.mtu)
+            error = server.att_write(uuid, data, self.mtu, central.peer)
         reply = {"ev": reply_ev, "char": uuid, "seq": seq}
         if error:
             reply["error"] = error
@@ -524,6 +538,8 @@ class _Handler(socketserver.StreamRequestHandler):
         finally:
             if central.connected:
                 peripheral.transcript.add("app", "link_lost")
+                central.connected = False
+                peripheral.link_lost(central)
             central.connected = False
             central.closed = True
             peripheral.unregister(central)

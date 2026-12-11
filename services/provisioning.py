@@ -498,6 +498,9 @@ class ProvisioningService:
         # M12 sd-local-v1: a proven phone may enrol its key for local access.
         authority = getattr(self, "local_authority", None)
         self._pop.enroller = (lambda key, name: authority.enroll(key, name, "ble")) if authority else None
+        # sd-bind-v1 / sd-claim-v1 (docs/PAIRING_BACKEND_BINDING.md §4), set by the runtime.
+        self._pop.backend_info = getattr(self, "backend_info", None)
+        self._pop.cloud_key = getattr(self, "cloud_key", None)
         return self._pop
 
     def _open_ble_window(self) -> None:
@@ -542,6 +545,8 @@ class ProvisioningService:
             )
             self._ble = ble
             self._last_pushed = None
+            if self._auth_mode == "pop":
+                ble.on_disconnect = self._on_ble_disconnect
             ble.start()
             self._ble_failed_at = None
             self._ble_failure = None
@@ -584,12 +589,18 @@ class ProvisioningService:
         ble.set_status(status)
 
     # ------------------------------------------------------------------ app callbacks
-    def _on_auth(self, data: bytes) -> bytes:
+    def _on_ble_disconnect(self, peer: Optional[str]) -> None:
+        """A phone's link dropped: end the PoP session it held (QA D2), so it can retry now."""
+        pop = self._pop
+        if pop is not None and pop.disconnected(peer):
+            log.info("BLE: the phone holding the setup session disconnected; ready for a new one")
+
+    def _on_auth(self, data: bytes, peer: Optional[str] = None) -> bytes:
         """A proof-of-possession write. Runs on the BLE event loop; never blocks."""
         pop = self._pop
         if pop is None:
             return b'{"op":"error","error":"unavailable"}'
-        reply = pop.handle(data)
+        reply = pop.handle(data, peer)
         if reply.message.get("error") == "wrong_code":
             log.warning("BLE: a phone failed to prove the setup code")  # never the code or the tag
         if reply.credentials is not None:

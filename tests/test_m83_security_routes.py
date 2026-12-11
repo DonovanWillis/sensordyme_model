@@ -37,6 +37,9 @@ ACCOUNT = {
     ("POST", "/v1/logout"), ("POST", "/v1/account/ntfy"), ("POST", "/v1/account/phone"),
     ("POST", "/v1/orders"), ("GET", "/v1/orders"), ("GET", "/v1/devices"),
     ("POST", "/v1/devices/claim"), ("GET", "/v1/presets"), ("GET", "/v1/capability-tiers"),
+    # sd-claim-v1: a challenge for the CALLER, and a claim for the caller only on a
+    # device-signed attestation of that challenge (tests/test_sd_claim_backend.py).
+    ("POST", "/v1/claims/challenge"), ("POST", "/v1/claims/attested"),
     # M8.4: deletes the CALLER's account only (password re-checked; tests/test_m84_privsec_account.py).
     ("POST", "/v1/account/delete"),
     # M8.5: a fresh 30-day token for the CALLING session only (tests/test_phase1_cloud_auth.py).
