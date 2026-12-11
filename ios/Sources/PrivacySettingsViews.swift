@@ -129,6 +129,9 @@ struct CameraModeSection: View {
                     .font(SD.Typography.caption)
                     .foregroundStyle(SD.Colors.danger)
                     .fixedSize(horizontal: false, vertical: true)
+                Button("Try again") { Task { await load() } }
+                    .font(SD.Typography.caption.weight(.semibold))
+                    .accessibilityIdentifier("cameraMode.retry")
             } else if devices.isEmpty {
                 Text("No devices on this account.")
                     .font(SD.Typography.caption)

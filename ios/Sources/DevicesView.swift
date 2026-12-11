@@ -354,6 +354,15 @@ struct DevicesView: View {
                 actionTitle: "Add device",
                 action: { showClaim = true }
             )
+        } else if !hasLoaded {
+            // The first fetch failed: the banner above says why and retries.
+            // Without this the page under it was blank, which reads as "no
+            // devices" rather than "not loaded yet".
+            SDEmptyState(
+                icon: "icloud.slash",
+                title: "Your devices aren't loaded",
+                message: "They'll appear here as soon as the server answers. Use Try again above, or pull down to refresh."
+            )
         }
     }
 
@@ -587,70 +596,5 @@ struct CameraGrid: Shape {
             path.addLine(to: CGPoint(x: rect.width, y: rect.height * fraction))
         }
         return path
-    }
-}
-
-// MARK: - Pairing
-
-struct ClaimDeviceView: View {
-    @EnvironmentObject private var state: AppState
-    @Environment(\.dismiss) private var dismiss
-    @State private var code = ""
-    @State private var errorMessage: String?
-    @State private var busy = false
-    let onClaimed: () async -> Void
-
-    var body: some View {
-        NavigationStack {
-            Form {
-            Group {
-                Section("Claim code") {
-                    TextField("1A2B-3C4D-5E6F", text: $code)
-                        .textInputAutocapitalization(.characters)
-                        .autocorrectionDisabled()
-                        .font(SD.Typography.body.monospacedDigit())
-                    Text("Printed on the card that came in the box.")
-                        .font(SD.Typography.caption)
-                        .foregroundStyle(SD.Colors.textSecondary)
-                }
-                if let errorMessage {
-                    Section {
-                        Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
-                            .font(SD.Typography.callout)
-                            .foregroundStyle(SD.Colors.danger)
-                    }
-                }
-            }
-            .orynRows()
-        }
-        .orynFormStyle()
-            .navigationTitle("Add device")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(busy ? "Pairing…" : "Pair", action: pair)
-                        .disabled(code.isEmpty || busy)
-                }
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
-            }
-        }
-        .tint(SD.Colors.accent)
-    }
-
-    private func pair() {
-        busy = true
-        errorMessage = nil
-        Task {
-            defer { busy = false }
-            do {
-                try await state.backend.claim(code: code.trimmingCharacters(in: .whitespaces))
-                await onClaimed()
-                dismiss()
-            } catch {
-                errorMessage = error.localizedDescription
-            }
-        }
     }
 }

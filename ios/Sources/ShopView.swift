@@ -13,7 +13,11 @@ struct ShopView: View {
     @State private var placing = false
     @State private var placedOrderID: Int?
     @State private var orderHistory: [Order] = []
+    /// Placing an order failed. Kept apart from `loadError`: a failed history
+    /// refresh must not read as "your order failed".
     @State private var errorMessage: String?
+    @State private var loadError: String?
+    @State private var hasLoaded = false
     /// The same race as DeviceDetailView/DevicesView: `.task` (on appear),
     /// `.refreshable` (pull-to-refresh), and a successful placeOrder() all
     /// call reloadOrders() independently, with no guarantee their network
@@ -28,11 +32,10 @@ struct ShopView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
+                    if state.isDemo { demoNotice }
                     productCard
                     orderForm
-                    if !orderHistory.isEmpty {
-                        ordersCard
-                    }
+                    historySection
                 }
                 .padding()
             }
@@ -107,7 +110,9 @@ struct ShopView: View {
                 .fixedSize(horizontal: false, vertical: true)
 
             if let placedOrderID {
-                Label("Request #\(placedOrderID) received — not yet confirmed or charged",
+                Label(state.isDemo
+                      ? "Demo request #\(placedOrderID) recorded on this iPhone — not sent anywhere"
+                      : "Request #\(placedOrderID) received — not yet confirmed or charged",
                       systemImage: "checkmark.circle")
                     .font(.subheadline.bold())
                     .foregroundStyle(SD.Colors.success)
@@ -117,6 +122,39 @@ struct ShopView: View {
             }
         }
         .brandCard()
+    }
+
+    /// The demo account's orders live in memory on this iPhone: the screen
+    /// says so before anyone types an address.
+    private var demoNotice: some View {
+        Label("Demo account: order requests stay on this iPhone and are never sent.",
+              systemImage: "info.circle")
+            .font(SD.Typography.callout)
+            .foregroundStyle(SD.Colors.textSecondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityIdentifier("shop.demo")
+    }
+
+    /// Order history in all its states: loading (first fetch), failed with
+    /// nothing to show, the list (with a banner if a refresh failed), or none.
+    @ViewBuilder private var historySection: some View {
+        if !orderHistory.isEmpty {
+            if let loadError {
+                ConnectionBanner(message: loadError, title: "Order requests may be out of date") { await reloadOrders() }
+            }
+            ordersCard
+        } else if !hasLoaded && loadError == nil {
+            SDLoadingState(message: "Loading your order requests…")
+        } else if let loadError {
+            SDErrorState(title: "Couldn't load your order requests", message: loadError) { await reloadOrders() }
+        } else {
+            Text("No order requests yet.")
+                .font(SD.Typography.callout)
+                .foregroundStyle(SD.Colors.textTertiary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityIdentifier("shop.history.empty")
+        }
     }
 
     private var ordersCard: some View {
@@ -175,10 +213,12 @@ struct ShopView: View {
             let fetched = try await state.backend.orders()
             guard reloadGuard.isLatest(token) else { return }
             orderHistory = fetched
-            errorMessage = nil
+            loadError = nil
+            hasLoaded = true
         } catch {
             guard reloadGuard.isLatest(token) else { return }
-            errorMessage = error.localizedDescription
+            loadError = error.localizedDescription
+            hasLoaded = true
         }
     }
 }

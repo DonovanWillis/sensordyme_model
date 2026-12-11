@@ -53,18 +53,28 @@ struct ReportsView: View {
     /// Why the history couldn't be loaded. Was `try?`: a failure left the
     /// spinner up for ever.
     @State private var loadError: String?
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         ScrollView {
             VStack(spacing: 16) {
-                if let report {
+                if let report, report.totalAlerts == 0 {
+                    // A score of 100 over nothing would read as "safe": with no
+                    // alerts there is nothing to score, and the screen says so.
+                    SDEmptyState(
+                        icon: "chart.bar",
+                        title: "No alerts to report yet",
+                        message: "When \(device.name) records alerts, this report counts them by hour and by type."
+                    )
+                    .accessibilityIdentifier("report.empty")
+                } else if let report {
                     scoreCard(report)
                     hourlyCard(report)
                     typeCard(report)
                 } else if let loadError {
                     SDErrorState(title: "Couldn't build the report", message: loadError) { await load() }
                 } else {
-                    ProgressView().padding(60)
+                    SDLoadingState(message: "Building the report…")
                 }
             }
             .padding()
@@ -73,10 +83,11 @@ struct ReportsView: View {
         .navigationTitle("Report")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if let report {
+            if let report, report.totalAlerts > 0 {
                 ShareLink(item: shareText(report)) {
                     Image(systemName: "square.and.arrow.up")
                 }
+                .accessibilityLabel("Share report")
             }
         }
         .task { await load() }
@@ -104,7 +115,12 @@ struct ReportsView: View {
     }
 
     private func scoreCard(_ report: DeviceReport) -> some View {
-        HStack(spacing: 20) {
+        // Side by side at ordinary sizes; stacked at accessibility sizes, where
+        // a 110 pt ring beside the text left it a few characters a line.
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 16))
+            : AnyLayout(HStackLayout(spacing: 20))
+        return layout {
             ZStack {
                 Circle().stroke(SD.Colors.borderStrong, lineWidth: 10)
                 Circle()
@@ -115,6 +131,8 @@ struct ReportsView: View {
                     .sdScaledFont(34, relativeTo: .largeTitle, weight: .heavy, design: .rounded)
             }
             .frame(width: 110, height: 110)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Activity score \(report.safetyScore) out of 100, an estimate")
 
             VStack(alignment: .leading, spacing: 6) {
                 Text("Activity score").font(.headline)

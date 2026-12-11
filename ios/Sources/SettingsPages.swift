@@ -306,7 +306,9 @@ struct TextAlertsSettingsView: View {
             savedPhone = number
             savedTextOnSerious = textOnSerious
             if number.isEmpty { phone = "" }
-            message = (number.isEmpty ? "Number removed from your account." : "Saved to your account.", true)
+            message = state.isDemo
+                ? ("Demo account: nothing was sent and no text messages will arrive.", true)
+                : (number.isEmpty ? "Number removed from your account." : "Saved to your account.", true)
         } catch {
             message = (error.localizedDescription, false)
         }
