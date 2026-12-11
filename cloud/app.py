@@ -4074,6 +4074,20 @@ def _preset_capabilities(entry: dict, states: dict[str, dict], stale: bool) -> t
     return rows, ready
 
 
+def _role_setting_limits(role: Any, preset: dict) -> dict[str, dict[str, float]]:
+    """{setting key: {"max"?: x, "min"?: y}} for settings this role floors."""
+    floors = {f.key: f for f in getattr(role, "parameter_floors", None) or ()}
+    limits: dict[str, dict[str, float]] = {}
+    for setting in preset.get("settings") or ():
+        floor = floors.get(setting.get("key")) if isinstance(setting, dict) else None
+        if floor is None:
+            continue
+        bound = {k: float(v) for k, v in (("max", floor.max), ("min", floor.min)) if v is not None}
+        if bound:
+            limits[setting["key"]] = bound
+    return limits
+
+
 @app.get("/v1/devices/{device_id}/presets")
 def device_presets(device_id: int, uid: int = Depends(current_user)):
     with db() as conn:
@@ -4126,6 +4140,10 @@ def device_presets(device_id: int, uid: int = Depends(current_user)):
             "device_validation": (device_node or {}).get("validation"),
             "settings": effective_settings(preset, variant if is_active else None,
                                            settings if is_active else None) if preset else {},
+            # This device's role floors for this preset's settings: the app
+            # narrows its slider ranges to these, so it never offers a value
+            # the device will refuse (QA D3, 2026-12-11).
+            "setting_limits": _role_setting_limits(role, preset),
         })
     return {
         "device_id": device_id,
