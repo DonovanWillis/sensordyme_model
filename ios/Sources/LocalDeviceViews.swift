@@ -340,7 +340,7 @@ struct LocalDeviceView: View {
         }
         .frame(maxWidth: .infinity)
         .clipShape(shape)
-        .overlay(shape.strokeBorder(Color.white.opacity(0.08), lineWidth: 1))
+        .overlay(shape.strokeBorder(SD.Colors.plateEdge, lineWidth: 1))
     }
 
     // MARK: presentation

@@ -247,6 +247,7 @@ struct TextAlertsSettingsView: View {
                     }
                     Toggle("Text me on serious alerts", isOn: $textOnSerious)
                         .accessibilityIdentifier("settings.textOnSerious")
+                        .sdSwitchTint()
                 } header: {
                     Text("Phone number")
                 } footer: {

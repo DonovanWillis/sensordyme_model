@@ -124,8 +124,8 @@ struct FeedLiveBadge: View {
         }
         .padding(.horizontal, 9)
         .padding(.vertical, 5)
-        .background(Capsule().fill(Color.black.opacity(0.6)))
-        .overlay(Capsule().strokeBorder(Color.white.opacity(0.08), lineWidth: 1))
+        .background(Capsule().fill(SD.Colors.plate))
+        .overlay(Capsule().strokeBorder(SD.Colors.plateEdge, lineWidth: 1))
     }
 }
 
@@ -145,8 +145,8 @@ struct FeedStatusBadge: View {
         }
         .padding(.horizontal, 9)
         .padding(.vertical, 5)
-        .background(Capsule().fill(Color.black.opacity(0.6)))
-        .overlay(Capsule().strokeBorder(Color.white.opacity(0.08), lineWidth: 1))
+        .background(Capsule().fill(SD.Colors.plate))
+        .overlay(Capsule().strokeBorder(SD.Colors.plateEdge, lineWidth: 1))
     }
 }
 
@@ -162,8 +162,8 @@ struct FeedTag: View {
             .lineLimit(1)
             .padding(.horizontal, 9)
             .padding(.vertical, 5)
-            .background(Capsule().fill(Color.black.opacity(0.6)))
-            .overlay(Capsule().strokeBorder(Color.white.opacity(0.08), lineWidth: 1))
+            .background(Capsule().fill(SD.Colors.plate))
+            .overlay(Capsule().strokeBorder(SD.Colors.plateEdge, lineWidth: 1))
     }
 }
 
@@ -431,7 +431,7 @@ struct MJPEGFrame: View {
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
-                        .background(Color.black.opacity(0.7), in: Capsule())
+                        .background(SD.Colors.plateStrong, in: Capsule())
                         .foregroundStyle(SD.Colors.textPrimary)
                         .padding(SD.Space.sm)
                 }

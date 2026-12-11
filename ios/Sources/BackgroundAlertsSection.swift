@@ -136,7 +136,7 @@ struct BackgroundAlertsSection: View {
     private func stepRow(_ number: Int, _ text: String) -> some View {
         HStack(alignment: .top, spacing: SD.Space.xs) {
             Image(systemName: "\(number).circle.fill")
-                .font(.caption)
+                .font(SD.Typography.caption)
                 .foregroundStyle(SD.Colors.accent)
             Text(text)
                 .font(SD.Typography.caption)

@@ -565,7 +565,7 @@ struct DeviceCard: View {
         .clipShape(RoundedRectangle(cornerRadius: SD.Radius.camera, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: SD.Radius.camera, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
+                .strokeBorder(SD.Colors.plateEdge, lineWidth: 1)
         )
     }
 }

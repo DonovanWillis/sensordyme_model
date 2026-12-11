@@ -215,13 +215,17 @@ struct AuthView: View {
                     errorMessage = nil
                 }
             } label: {
-                HStack(spacing: 4) {
-                    Text(isSignup ? "Already have an account?" : "New to ORYN EDGE?")
-                        .foregroundStyle(SD.Colors.textTertiary)
-                    Text(isSignup ? "Sign in" : "Create an account")
-                        .foregroundStyle(SD.Colors.textPrimary)
-                }
+                // One sentence that wraps as a sentence. Two Texts side by side
+                // split into two columns at accessibility sizes ("Create an
+                // ac-count" hyphenated beside "New to ORYN EDGE?").
+                (Text(isSignup ? "Already have an account? " : "New to ORYN EDGE? ")
+                    .foregroundStyle(SD.Colors.textTertiary)
+                 + Text(isSignup ? "Sign in" : "Create an account")
+                    .foregroundStyle(SD.Colors.textPrimary)
+                    .fontWeight(.medium))
                 .font(SD.Typography.callout)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
             }

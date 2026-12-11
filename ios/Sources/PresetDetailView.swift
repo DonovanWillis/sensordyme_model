@@ -326,7 +326,7 @@ struct PresetDetailView: View {
         }()
         return HStack(alignment: .firstTextBaseline, spacing: SD.Space.sm) {
             Image(systemName: shown.icon)
-                .font(.callout)
+                .font(SD.Typography.callout)
                 .foregroundStyle(shown.color)
                 .frame(width: 20)
             VStack(alignment: .leading, spacing: 1) {
@@ -404,6 +404,7 @@ struct PresetDetailView: View {
             Toggle(setting.title, isOn: Binding(
                 get: { values[setting.key]?.boolValue ?? false },
                 set: { values[setting.key] = .bool($0) }))
+                .sdSwitchTint()
                 .font(SD.Typography.body)
                 .foregroundStyle(SD.Colors.textPrimary)
         case .number:
@@ -460,6 +461,8 @@ struct PresetDetailView: View {
         return "Switch to \(preset.title)"
     }
 
+    private var runningUnchanged: Bool { isActive && !settingsChanged && !sending }
+
     private var actionDisabled: Bool {
         sending || availability.blocksSelection || !problems.isEmpty || (isActive && !settingsChanged)
             || rowState == .switching || rowState == .queuedOffline
@@ -513,11 +516,15 @@ struct PresetDetailView: View {
             Button { activateTaps += 1; activate() } label: {
                 if sending {
                     ProgressView().tint(SD.Colors.textOnAccent)
+                } else if runningUnchanged {
+                    Label(actionTitle, systemImage: "checkmark")
                 } else {
                     Text(actionTitle)
                 }
             }
-            .buttonStyle(SDButtonStyle(kind: .primary))
+            // The running mode with nothing to save is a state, not a dead
+            // primary: an outlined key with a tick, not a dimmed bone slab.
+            .buttonStyle(SDButtonStyle(kind: runningUnchanged ? .secondary : .primary))
             .disabled(actionDisabled)
             .sensoryFeedback(.impact(weight: .medium), trigger: activateTaps)
             .accessibilityIdentifier("preset.activate")

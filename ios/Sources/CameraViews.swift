@@ -99,7 +99,7 @@ struct CameraViewport: View {
         switch instrument.kind {
         case .failed: SD.Colors.danger
         case .degraded: SD.Colors.warning.opacity(0.7)
-        default: Color.white.opacity(0.08)
+        default: SD.Colors.plateEdge
         }
     }
 
@@ -161,7 +161,7 @@ struct CameraViewport: View {
                         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                         .foregroundStyle(SD.Colors.textPrimary)
                         .frame(width: 36, height: 36)
-                        .background(Circle().fill(Color.black.opacity(0.6)))
+                        .background(Circle().fill(SD.Colors.plate))
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
