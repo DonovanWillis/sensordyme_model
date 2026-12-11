@@ -73,9 +73,17 @@ STABLE_HOSTNAME = "sensordyme-backend"
 PROBE_TIMEOUT_MS = 1000
 
 #: Where this backend's stable identity is kept. Same approach as the JWT secret:
-#: generated once, persisted, never shipped.
-BACKEND_ID_FILE = os.environ.get(
-    "SENSORDYME_BACKEND_ID_FILE", str(Path(__file__).resolve().parent / ".backend_id")
+#: generated once, persisted, never shipped -- and, like it, kept beside the
+#: database when SENSORDYME_DB names one. It used to default to cloud/.backend_id
+#: whatever the database was, which inside a container is the image, not the
+#: data volume (Fly keeps only /data): every deploy minted a new id, and a phone
+#: bound to the old one (docs/PAIRING_BACKEND_BINDING.md §6) refuses the backend
+#: it belongs to. Two backends with different databases from one checkout also
+#: shared one id. With SENSORDYME_DB unset the database is cloud/sensordyme.db,
+#: so the default location is unchanged.
+BACKEND_ID_FILE = os.environ.get("SENSORDYME_BACKEND_ID_FILE") or str(
+    (Path(os.environ["SENSORDYME_DB"]).parent if os.environ.get("SENSORDYME_DB")
+     else Path(__file__).resolve().parent) / ".backend_id"
 )
 
 
