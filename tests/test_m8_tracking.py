@@ -82,11 +82,15 @@ def test_confirmation_needs_two_runs_and_never_flaps_back():
 def test_occlusion_inside_the_grace_keeps_the_id_and_beyond_it_retires():
     tracker = ObjectTracker(lost_grace_s=2.0)
     tracker.update([person(0.5)], now=0.0)
+    tracker.update([person(0.5)], now=0.1)          # seen twice: a confirmed person
     tracker.update([], now=1.9)
-    assert tracker.update([person(0.52)], now=1.95) == [1], "behind the sofa for 1.9 s: same person"
+    assert tracker.update([person(0.52)], now=2.05) == [1], "behind the sofa for 1.95 s: same person"
     tracker.update([], now=4.5)
     assert len(tracker) == 0 and tracker.retired == 1
-    assert tracker.update([person(0.5)], now=4.6) == [2], "gone 2.6 s: a new id, never reused"
+    assert tracker.update([person(0.5)], now=4.6) == [2], "gone 2.45 s: a new id, never reused"
+    # A one-run sighting is a tentative track: it does not coast (tentative_patience=1).
+    tracker.update([], now=4.7)
+    assert len(tracker) == 0 and tracker.update([person(0.5)], now=4.8) == [3]
 
 
 def test_smoothed_confidence_and_gate_hysteresis_stop_flicker():

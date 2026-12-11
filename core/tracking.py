@@ -482,7 +482,13 @@ class BoxTracker:
 # lingering, baby monitoring's hand/object trajectories.)
 #
 # Association, per detector run:
-#   1. retire tracks unseen for longer than `lost_grace_s` (occlusion patience)
+#   1. retire tracks unseen for longer than `lost_grace_s` (occlusion patience),
+#      and tentative (unconfirmed) tracks missed in `tentative_patience` runs in a
+#      row (default 1: a one-run flicker never coasts around waiting for a match)
+#   1b. with `motion` (default on), each track is compared at its PREDICTED box:
+#      its last box moved along a constant-velocity, alpha-beta filtered centre
+#      (extrapolation damped, tau 0.5 s; speed capped at 6 box diagonals/s). Crossing people keep
+#      their ids because each is matched where it is going
 #   2. score every (live track, detection) pair of the SAME label: IoU when the
 #      boxes overlap at least `iou_min` (cost 1 - IoU), otherwise centre
 #      distance in box diagonals up to `max_centre_distance` (cost 1 + d), so an
@@ -500,8 +506,13 @@ class BoxTracker:
 #     confidences (`raw_confidence` is the latest). ConfidenceGate adds an
 #     enter/exit hysteresis band on top for consumers with a floor
 #
+# Options measured but off by default: `two_stage` (ByteTrack's association:
+# confident boxes first, then low-score boxes may only continue a track they
+# overlap; with `low_births=False` they never start one) and
+# `assignment="hungarian"`. See the SHARED_MOTION note for the numbers.
+#
 # Failure mode, stated: no appearance model. Two same-label boxes that cross
-# can swap ids, and someone who leaves for longer than lost_grace_s comes back
+# can still swap ids (far less often with motion), and someone who leaves for longer than lost_grace_s comes back
 # as a new id. Nothing here is re-identification.
 #
 # Cost (bounded): at most `max_detections` (64) boxes and `max_tracks` (64)
@@ -520,6 +531,33 @@ SHARED_CONFIRM_HITS = 2
 SHARED_LOST_GRACE_S = 2.0
 SHARED_CONFIDENCE_ALPHA = 0.4
 _UPDATE_MS_EMA = 0.2
+#: Motion prediction (constant velocity, alpha-beta filtered centre). A coasting
+#: or fast track is matched where it is going, not where it was last seen.
+#: Extrapolation is damped: over a gap of h seconds the track moves as if for
+#: tau * (1 - exp(-h / tau)) s, so a short gap (a crossing) is predicted almost
+#: in full while a long one can never carry the box further than tau seconds of
+#: travel (someone who stopped while undetected is still found where they
+#: stopped). Speed is capped in box diagonals per second.
+MOTION_ALPHA = 0.75
+MOTION_BETA = 0.3
+MOTION_DAMPING_TAU_S = 0.5
+MOTION_MAX_SPEED_DIAG_S = 6.0
+#: Two-stage association (ByteTrack, Zhang et al. 2022): detections at or above
+#: this confidence are associated first; the rest may then only continue a
+#: track they overlap (IoU >= TWO_STAGE_LOW_IOU_MIN), which is how an occluded
+#: person's low-score box keeps their identity instead of being dropped.
+TWO_STAGE_HIGH_CONFIDENCE = 0.5
+TWO_STAGE_LOW_IOU_MIN = 0.3
+#: Defaults chosen by benchmarks/tracking_benchmark.py (2026-12-10, 180 synthetic
+#: sequences; docs/research/TRACKING_BENCHMARK.md): motion prediction plus
+#: dropping a tentative track after one missed run cut identity switches from 200
+#: to 96 and false tracks from 144 to 34 against the previous matcher (IDF1 0.805
+#: -> 0.866), for +0.9 % misses and the same update cost. Two-stage association and Hungarian
+#: assignment were measured and are NOT on by default: Hungarian was worse with
+#: this cost function, and two-stage only pays when the detector returns
+#: low-score boxes (and cost switches in a busy room).
+SHARED_MOTION = True
+SHARED_TENTATIVE_PATIENCE: Optional[int] = 1
 
 
 def box_iou(a: Box, b: Box) -> float:
@@ -541,6 +579,11 @@ def _box_centre(box: Box) -> tuple[float, float]:
 
 def _box_diagonal(box: Box) -> float:
     return math.hypot(box[2] - box[0], box[3] - box[1])
+
+
+def _damped(gap_s: float) -> float:
+    """Effective extrapolation time for a coasting gap (see MOTION_DAMPING_TAU_S)."""
+    return MOTION_DAMPING_TAU_S * (1.0 - math.exp(-gap_s / MOTION_DAMPING_TAU_S))
 
 
 def _as_box(box: Any) -> Box:
@@ -589,6 +632,13 @@ class _LiveTrack:
     hits: int = 1
     confirmed: bool = False
     visible: bool = True
+    #: Filtered centre and its velocity (px/s), when motion prediction is on.
+    cx: float = 0.0
+    cy: float = 0.0
+    vx: float = 0.0
+    vy: float = 0.0
+    #: Consecutive detector runs this track was not matched in.
+    misses: int = 0
 
     def frozen(self) -> Track:
         return Track(self.track_id, self.label, self.box, self.confidence, self.raw_confidence,
@@ -602,11 +652,30 @@ class ObjectTracker:
                  max_centre_distance: float = SHARED_MAX_CENTRE_DISTANCE,
                  confirm_hits: int = SHARED_CONFIRM_HITS, lost_grace_s: float = SHARED_LOST_GRACE_S,
                  max_tracks: int = SHARED_MAX_TRACKS, max_detections: int = SHARED_MAX_DETECTIONS,
-                 confidence_alpha: float = SHARED_CONFIDENCE_ALPHA) -> None:
+                 confidence_alpha: float = SHARED_CONFIDENCE_ALPHA, motion: bool = SHARED_MOTION,
+                 two_stage: bool = False, assignment: str = "greedy",
+                 high_confidence: float = TWO_STAGE_HIGH_CONFIDENCE, low_births: bool = True,
+                 tentative_patience: Optional[int] = SHARED_TENTATIVE_PATIENCE) -> None:
         if max_tracks < 1 or max_detections < 1 or confirm_hits < 1:
             raise ValueError("max_tracks, max_detections and confirm_hits must be >= 1")
         if not 0.0 < confidence_alpha <= 1.0:
             raise ValueError("confidence_alpha must be in (0, 1]")
+        if assignment not in ("greedy", "hungarian"):
+            raise ValueError("assignment must be 'greedy' or 'hungarian'")
+        self.motion = bool(motion)
+        self.two_stage = bool(two_stage)
+        self.assignment = assignment
+        self.high_confidence = float(high_confidence)
+        #: With two_stage, may a low-confidence detection that continued no track
+        #: start a new one? (ByteTrack: no.) A detection left without a track
+        #: gets id None, like one dropped by the max_detections bound.
+        self.low_births = bool(low_births)
+        #: A not-yet-confirmed track missed in this many consecutive detector runs
+        #: is dropped at once rather than coasting for lost_grace_s (ByteTrack drops
+        #: an unconfirmed track after one miss). None: tentative tracks coast too.
+        if tentative_patience is not None and tentative_patience < 1:
+            raise ValueError("tentative_patience must be >= 1 or None")
+        self.tentative_patience = tentative_patience
         self.iou_min = float(iou_min)
         self.max_centre_distance = float(max_centre_distance)
         self.confirm_hits = int(confirm_hits)
@@ -644,54 +713,129 @@ class ObjectTracker:
             kept.sort()
             self.dropped_detections += len(detections) - len(kept)
 
-        pairs: list[tuple[float, int, int]] = []
-        for track_id in sorted(self._tracks):
-            track = self._tracks[track_id]
-            for i in kept:
-                if str(detections[i][0]) != track.label:
-                    continue
-                cost = self._cost(track.box, boxes[i])
-                if cost is not None:
-                    pairs.append((cost, track_id, i))
-        pairs.sort()
-
         ids: list[Optional[int]] = [None] * len(detections)
-        used_tracks: set[int] = set()
-        for _cost, track_id, i in pairs:
-            if track_id in used_tracks or ids[i] is not None:
-                continue
-            conf = float(detections[i][2])
-            track = self._tracks[track_id]
-            track.box = boxes[i]
-            track.raw_confidence = conf
-            track.confidence = self.alpha * conf + (1.0 - self.alpha) * track.confidence
-            track.last_seen = now
-            track.hits += 1
-            track.visible = True
-            if track.hits >= self.confirm_hits:
-                track.confirmed = True
-            used_tracks.add(track_id)
-            ids[i] = track_id
+        predicted = {tid: self._predicted_box(t, now) for tid, t in self._tracks.items()}
+        if self.two_stage:
+            high = [i for i in kept if float(detections[i][2]) >= self.high_confidence]
+            low = [i for i in kept if float(detections[i][2]) < self.high_confidence]
+            used = self._associate(detections, boxes, high, predicted, ids, now, set(), iou_only=False)
+            self._associate(detections, boxes, low, predicted, ids, now, used, iou_only=True)
+        else:
+            self._associate(detections, boxes, kept, predicted, ids, now, set(), iou_only=False)
 
         for i in kept:
             if ids[i] is not None:
                 continue
+            if self.two_stage and not self.low_births and float(detections[i][2]) < self.high_confidence:
+                continue
             if len(self._tracks) >= self.max_tracks:
                 self._evict()
             conf = float(detections[i][2])
+            centre = _box_centre(boxes[i])
             track = _LiveTrack(
                 track_id=self._next_id, label=str(detections[i][0]), box=boxes[i],
                 confidence=conf, raw_confidence=conf, first_seen=now, last_seen=now,
-                confirmed=self.confirm_hits <= 1)
+                confirmed=self.confirm_hits <= 1, cx=centre[0], cy=centre[1])
             self._tracks[track.track_id] = track
             self._next_id += 1
             self.created += 1
             ids[i] = track.track_id
 
+        self._drop_missed_tentative()
         elapsed_ms = (time.perf_counter() - started) * 1000.0
         self.update_ms = elapsed_ms if self.update_ms is None else (
             (1 - _UPDATE_MS_EMA) * self.update_ms + _UPDATE_MS_EMA * elapsed_ms)
         return ids
+
+    def _associate(self, detections, boxes: list[Box], candidates: list[int], predicted: dict[int, Box],
+                   ids: list[Optional[int]], now: float, used_tracks: set[int], *, iou_only: bool) -> set[int]:
+        """Match `candidates` (detection indices) to tracks not in `used_tracks`."""
+        pairs: list[tuple[float, int, int]] = []
+        for track_id in sorted(self._tracks):
+            if track_id in used_tracks:
+                continue
+            track = self._tracks[track_id]
+            for i in candidates:
+                if str(detections[i][0]) != track.label:
+                    continue
+                if iou_only:
+                    overlap = box_iou(predicted[track_id], boxes[i])
+                    cost = 1.0 - overlap if overlap >= TWO_STAGE_LOW_IOU_MIN else None
+                else:
+                    cost = self._cost(predicted[track_id], boxes[i])
+                if cost is not None:
+                    pairs.append((cost, track_id, i))
+        for _cost, track_id, i in self._assign(pairs):
+            self._matched(self._tracks[track_id], boxes[i], float(detections[i][2]), now)
+            used_tracks.add(track_id)
+            ids[i] = track_id
+        return used_tracks
+
+    def _assign(self, pairs: list[tuple[float, int, int]]) -> list[tuple[float, int, int]]:
+        """Greedy cheapest-first, or minimum total cost (Hungarian). Deterministic."""
+        if self.assignment == "greedy" or len(pairs) <= 1:
+            pairs.sort()
+            taken_t: set[int] = set()
+            taken_d: set[int] = set()
+            out = []
+            for cost, track_id, i in pairs:
+                if track_id in taken_t or i in taken_d:
+                    continue
+                taken_t.add(track_id)
+                taken_d.add(i)
+                out.append((cost, track_id, i))
+            return out
+        import numpy as np
+        from scipy.optimize import linear_sum_assignment
+
+        track_ids = sorted({p[1] for p in pairs})
+        det_ids = sorted({p[2] for p in pairs})
+        rows = {t: r for r, t in enumerate(track_ids)}
+        cols = {d: c for c, d in enumerate(det_ids)}
+        invalid = 1e6
+        matrix = np.full((len(track_ids), len(det_ids)), invalid)
+        for cost, track_id, i in pairs:
+            matrix[rows[track_id], cols[i]] = cost
+        r_idx, c_idx = linear_sum_assignment(matrix)
+        return [(float(matrix[r, c]), track_ids[r], det_ids[c]) for r, c in zip(r_idx, c_idx, strict=True)
+                if matrix[r, c] < invalid]
+
+    def _matched(self, track: _LiveTrack, box: Box, conf: float, now: float) -> None:
+        if self.motion:
+            dt = now - track.last_seen
+            mx, my = _box_centre(box)
+            if dt > 1e-6:
+                h = _damped(dt)
+                px, py = track.cx + track.vx * h, track.cy + track.vy * h
+                rx, ry = mx - px, my - py
+                track.cx, track.cy = px + MOTION_ALPHA * rx, py + MOTION_ALPHA * ry
+                track.vx += MOTION_BETA * rx / dt
+                track.vy += MOTION_BETA * ry / dt
+                limit = MOTION_MAX_SPEED_DIAG_S * max(_box_diagonal(box), 1e-6)
+                speed = math.hypot(track.vx, track.vy)
+                if speed > limit:
+                    track.vx, track.vy = track.vx * limit / speed, track.vy * limit / speed
+            else:
+                track.cx, track.cy = mx, my
+        track.box = box
+        track.raw_confidence = conf
+        track.confidence = self.alpha * conf + (1.0 - self.alpha) * track.confidence
+        track.last_seen = now
+        track.hits += 1
+        track.visible = True
+        if track.hits >= self.confirm_hits:
+            track.confirmed = True
+
+    def _predicted_box(self, track: _LiveTrack, now: float) -> Box:
+        """Where the track's box should be now: its last box, moved along its
+        velocity when motion prediction is on."""
+        if not self.motion:
+            return track.box
+        h = _damped(max(0.0, now - track.last_seen))
+        bx, by = _box_centre(track.box)
+        dx, dy = track.cx + track.vx * h - bx, track.cy + track.vy * h - by
+        x1, y1, x2, y2 = track.box
+        return x1 + dx, y1 + dy, x2 + dx, y2 + dy
 
     def _cost(self, track_box: Box, box: Box) -> Optional[float]:
         overlap = box_iou(track_box, box)
@@ -706,6 +850,17 @@ class ObjectTracker:
 
     def _retire(self, now: float) -> None:
         for track_id in [tid for tid, t in self._tracks.items() if now - t.last_seen > self.lost_grace_s]:
+            del self._tracks[track_id]
+            self.retired += 1
+
+    def _drop_missed_tentative(self) -> None:
+        """After association: a tentative track missed `tentative_patience` runs in a row goes."""
+        if self.tentative_patience is None:
+            return
+        for track in self._tracks.values():
+            track.misses = 0 if track.visible else track.misses + 1
+        for track_id in [tid for tid, t in self._tracks.items()
+                         if not t.confirmed and t.misses >= self.tentative_patience]:
             del self._tracks[track_id]
             self.retired += 1
 
