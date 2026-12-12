@@ -258,7 +258,15 @@ struct DevicesView: View {
     private var addAnother: some View {
         Button { showClaim = true } label: {
             HStack(spacing: SD.Space.sm) {
-                HomeGlyph(symbol: "plus", size: 32)
+                // A glyph that follows every text size (the shared HomeGlyph
+                // holds at XXXL, and this row is read as one element: the
+                // audit reported the whole row as partly unscaled).
+                Image(systemName: "plus")
+                    .font(SD.Typography.body.weight(.semibold))
+                    .foregroundStyle(SD.Colors.accent)
+                    .padding(SD.Space.xs)
+                    .background(Circle().fill(SD.Colors.accentMuted))
+                    .accessibilityHidden(true)
                 Text("Add a device")
                     .font(SD.Typography.body.weight(.medium))
                     .foregroundStyle(SD.Colors.textPrimary)
