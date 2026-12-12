@@ -81,10 +81,7 @@ struct DeviceLinkBanner: View {
     private func row(icon: String, tint: Color, title: String,
                      detail: String?, action: String?) -> some View {
         HStack(alignment: .top, spacing: SD.Space.sm) {
-                Image(systemName: icon)
-                    .font(SD.Typography.callout)
-                    .foregroundStyle(tint)
-                    .accessibilityHidden(true)
+                HomeGlyph(symbol: icon, tint: tint, wash: SD.Colors.warningMuted, size: 36)
                 VStack(alignment: .leading, spacing: SD.Space.xxs) {
                     // The words as one element; the action stays its own button
                     // (combining the whole card made the button unpressable).
@@ -111,12 +108,16 @@ struct DeviceLinkBanner: View {
                 }
                 Spacer(minLength: 0)
             }
-        .padding(.vertical, SD.Space.sm)
-        .padding(.horizontal, SD.Space.sm + 2)
+        .padding(SD.Space.md)
         .background(
             RoundedRectangle(cornerRadius: SD.Radius.lg, style: .continuous)
                 .fill(SD.Colors.surface)
         )
+        .overlay(
+            RoundedRectangle(cornerRadius: SD.Radius.lg, style: .continuous)
+                .strokeBorder(SD.Colors.border.opacity(0.7), lineWidth: 0.5)
+        )
+        .sdElevation()
         .accessibilityElement(children: .contain)
     }
 }

@@ -98,7 +98,7 @@ struct PresetDetailView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: SD.Space.xl) {
+                VStack(alignment: .leading, spacing: SD.Space.lg) {
                     VStack(alignment: .leading, spacing: SD.Space.md) {
                         header
                         notices
@@ -124,6 +124,9 @@ struct PresetDetailView: View {
                     .padding(.top, SD.Space.sm)
                     .padding(.bottom, SD.Space.sm)
                     .background(SD.Colors.background)
+                    .overlay(alignment: .top) {
+                        Rectangle().fill(SD.Colors.border).frame(height: 0.5).accessibilityHidden(true)
+                    }
             }
             .orynScreen()
             .navigationTitle(preset.title)
@@ -168,20 +171,18 @@ struct PresetDetailView: View {
     /// The mode's identity: its symbol, where it is used, its name and what it
     /// watches for, in the device's catalog's own words.
     private var header: some View {
-        VStack(alignment: .leading, spacing: SD.Space.sm) {
-            Image(systemName: Preset.icon(for: preset.id))
-                .sdScaledFont(22, relativeTo: .title2, weight: .regular)
-                .foregroundStyle(SD.Colors.textPrimary)
-                .frame(width: 52, height: 52)
-                .background(
-                    RoundedRectangle(cornerRadius: SD.Radius.lg, style: .continuous)
-                        .fill(SD.Colors.surfaceRaised)
-                )
-                .accessibilityHidden(true)
+        VStack(alignment: .leading, spacing: SD.Space.md) {
+            HomeGlyph(symbol: Preset.icon(for: preset.id),
+                      tint: isActive ? SD.Colors.accent : SD.Colors.textPrimary,
+                      wash: isActive ? SD.Colors.accentMuted : SD.Colors.surfaceRaised,
+                      size: 56, squircle: true)
             VStack(alignment: .leading, spacing: SD.Space.xxs) {
-                SDEyebrow(isActive ? "Running on \(device.name)" : (ModeEditorial.context(preset.id) ?? "Monitoring mode"))
+                Text(isActive ? "Running on \(device.name)" : (ModeEditorial.context(preset.id) ?? "Monitoring mode"))
+                    .font(SD.Typography.label)
+                    .foregroundStyle(isActive ? SD.Colors.accent : SD.Colors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 Text(preset.title)
-                    .sdScaledFont(30, relativeTo: .title, weight: .semibold)
+                    .sdScaledFont(30, relativeTo: .title, weight: .bold)
                     .foregroundStyle(SD.Colors.textPrimary)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
@@ -213,12 +214,20 @@ struct PresetDetailView: View {
             .fixedSize(horizontal: false, vertical: true)
     }
 
-    /// A section on open space: its label, then its lines.
+    /// A section: its title on open space, its lines on one white card.
     private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: SD.Space.sm) {
-            SDEyebrow(title)
+        VStack(alignment: .leading, spacing: SD.Space.xs) {
+            Text(title)
+                .font(SD.Typography.headline)
+                .foregroundStyle(SD.Colors.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
-            content()
+                .padding(.leading, SD.Space.xxs)
+            SDCard {
+                VStack(alignment: .leading, spacing: SD.Space.sm) {
+                    content()
+                }
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -262,10 +271,8 @@ struct PresetDetailView: View {
         let presentation = MonitoringStatusPresentation.make(status: device.status, online: device.isLive())
         let label = presentation?.label ?? "Status unknown"
         let kind = presentation?.phase.instrumentKind ?? .unknown
-        return HStack(alignment: .firstTextBaseline, spacing: SD.Space.xs) {
-            Image(systemName: InstrumentState.symbol(kind))
-                .sdScaledFont(15, relativeTo: .subheadline, weight: .medium)
-                .foregroundStyle(kind.tint)
+        return HStack(alignment: .center, spacing: SD.Space.sm) {
+            HomeGlyph(symbol: InstrumentState.symbol(kind), tint: kind.tint, wash: kind.wash, size: 36)
             VStack(alignment: .leading, spacing: 2) {
                 Text(label)
                     .font(SD.Typography.label)
@@ -277,7 +284,12 @@ struct PresetDetailView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
+            Spacer(minLength: 0)
         }
+        .padding(SD.Space.sm)
+        .background(RoundedRectangle(cornerRadius: SD.Radius.lg, style: .continuous).fill(SD.Colors.surface))
+        .overlay(RoundedRectangle(cornerRadius: SD.Radius.lg, style: .continuous)
+            .strokeBorder(SD.Colors.border.opacity(0.7), lineWidth: 0.5))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label)
         .accessibilityValue(presentation?.detail ?? "")
