@@ -649,7 +649,7 @@ struct DeviceDetailView: View {
                 if let seen = lastReportLine {
                     Text(seen)
                         .font(SD.Typography.caption)
-                        .foregroundStyle(SD.Colors.textTertiary)
+                        .foregroundStyle(SD.Colors.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -790,7 +790,7 @@ struct DeviceDetailView: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text("Watching for")
                     .font(SD.Typography.caption)
-                    .foregroundStyle(SD.Colors.textTertiary)
+                    .foregroundStyle(SD.Colors.textSecondary)
                 Text(activeHeading)
                     .font(SD.Typography.headline)
                     .foregroundStyle(SD.Colors.textPrimary)

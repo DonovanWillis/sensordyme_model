@@ -28,7 +28,7 @@ struct HomeSectionHeader: View {
                 if let subtitle {
                     Text(subtitle)
                         .font(SD.Typography.caption)
-                        .foregroundStyle(SD.Colors.textTertiary)
+                        .foregroundStyle(SD.Colors.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
