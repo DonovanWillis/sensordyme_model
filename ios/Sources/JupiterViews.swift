@@ -16,22 +16,27 @@ enum JupiterSuggestions {
         let text: String
         /// The policy it becomes, in the person's words.
         let kind: String
+        /// The SF Symbol it is shown with.
+        var symbol: String = "sparkles"
         var id: String { text }
     }
 
     static let supported: [Suggestion] = [
         .init(text: "Alert me if someone stays inside the marked area for longer than 10 seconds",
-              kind: "Lingering"),
-        .init(text: "Tell me when someone enters the marked area", kind: "Entering an area"),
-        .init(text: "Let me know when nobody is in the marked area for 5 minutes", kind: "Area empty"),
-        .init(text: "Alert me if more than 3 people are in the marked area", kind: "People count"),
-        .init(text: "Tell me if a dog enters the marked area", kind: "Animal in an area"),
+              kind: "Lingering", symbol: "timer"),
+        .init(text: "Tell me when someone enters the marked area", kind: "Entering an area",
+              symbol: "figure.walk.arrival"),
+        .init(text: "Let me know when nobody is in the marked area for 5 minutes", kind: "Area empty",
+              symbol: "square.dashed"),
+        .init(text: "Alert me if more than 3 people are in the marked area", kind: "People count",
+              symbol: "person.3.fill"),
+        .init(text: "Tell me if a dog enters the marked area", kind: "Animal in an area", symbol: "pawprint.fill"),
     ]
 
     /// Refused before any interpreter sees it (identity), with the reason.
     static let refused = Suggestion(
         text: "Tell me if someone I don't recognise enters the yard",
-        kind: "Not possible: SensorDyme never identifies people")
+        kind: "Not possible: SensorDyme never identifies people", symbol: "nosign")
 }
 
 
@@ -250,19 +255,27 @@ struct JupiterDock: View {
                 HStack(spacing: SD.Space.xs) {
                     ForEach(JupiterSuggestions.supported) { suggestion in
                         Button { draft = suggestion.text } label: {
-                            Text(suggestion.text)
-                                .font(SD.Typography.caption)
-                                .foregroundStyle(SD.Colors.textSecondary)
-                                .lineLimit(2)
-                                .multilineTextAlignment(.leading)
-                                .frame(width: 210, alignment: .leading)
-                                .padding(.horizontal, SD.Space.sm)
-                                .padding(.vertical, SD.Space.xs)
-                                .frame(minHeight: 44)
-                                .background(
-                                    RoundedRectangle(cornerRadius: SD.Radius.md, style: .continuous)
-                                        .fill(Color.white.opacity(0.06))
-                                )
+                            HStack(alignment: .center, spacing: SD.Space.xs) {
+                                Image(systemName: suggestion.symbol)
+                                    .sdScaledFont(12, relativeTo: .caption, weight: .semibold)
+                                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                                    .foregroundStyle(SD.Colors.accent)
+                                    .frame(width: 18)
+                                    .accessibilityHidden(true)
+                                Text(suggestion.text)
+                                    .font(SD.Typography.caption)
+                                    .foregroundStyle(SD.Colors.textPrimary)
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.leading)
+                            }
+                            .frame(width: 220, alignment: .leading)
+                            .padding(.horizontal, SD.Space.sm)
+                            .padding(.vertical, SD.Space.xs)
+                            .frame(minHeight: 44)
+                            .background(
+                                RoundedRectangle(cornerRadius: SD.Radius.md, style: .continuous)
+                                    .fill(SD.Colors.surfaceRaised)
+                            )
                         }
                         .buttonStyle(SDPressStyle())
                         .accessibilityLabel(suggestion.text)
