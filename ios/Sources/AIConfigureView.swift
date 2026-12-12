@@ -134,6 +134,9 @@ struct AIConfigureView: View {
         }
         .tint(SD.Colors.accent)
         .presentationBackground(SD.Colors.background)
+        // A pull down at the top of a reading scrolls nothing and must not
+        // throw the reading away either: Done closes it, a swipe does not.
+        .interactiveDismissDisabled(conversing)
         // Success only when the DEVICE runs it; an error when it refuses.
         .sensoryFeedback(trigger: followUpKind) { _, new in
             switch new {
