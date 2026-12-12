@@ -39,6 +39,8 @@ struct SetupFlowView: View {
     /// lockout runs (`.task(id: lockedUntil)` below); a 1 Hz timer used to
     /// redraw this whole screen every second of setup for it.
     @State private var now = Date()
+    @FocusState private var codeFocused: Bool
+    @FocusState private var claimFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(onFinished: (() async -> Void)? = nil) {
@@ -49,17 +51,25 @@ struct SetupFlowView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: SD.Space.lg) {
+                    // Where setup is, always at the top, from the same
+                    // reading as the checklist; hidden while Bluetooth itself
+                    // is the problem (nothing has started yet).
+                    if radioProblem == nil {
+                        DSStepTrack(steps: steps)
+                    }
                     header
                     content
                     SetupDebugPanel(flow: flow, ble: flow.ble)
-                        .padding(.top, SD.Space.sm)
+                        .padding(.top, SD.Space.lg)
                 }
                 .padding(.horizontal, SD.Space.md)
-                .padding(.vertical, SD.Space.md)
+                .padding(.top, SD.Space.sm)
+                .padding(.bottom, SD.Space.xl)
                 .animation(SD.Motion.resolved(SD.Motion.standard, reduceMotion: reduceMotion), value: flow.state)
             }
+            .scrollDismissesKeyboard(.interactively)
             .orynScreen()
-            .navigationTitle("Connect SensorDyme")
+            .navigationTitle("Add a SensorDyme")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -82,6 +92,9 @@ struct SetupFlowView: View {
                 }
                 now = Date()
             }
+            #if DEBUG
+            .task { await debugAdvance() }
+            #endif
             .onChange(of: flow.recommendedMode) { _, mode in
                 if chosenMode == nil { chosenMode = mode }
             }
@@ -115,6 +128,36 @@ struct SetupFlowView: View {
         }
         .tint(SD.Colors.accent)
     }
+
+    #if DEBUG
+    /// DEBUG renders of the later steps against the simulated peripheral
+    /// (`-orynSimulatedBLE`), without touching the screen:
+    /// `-orynSetupAdvance connect|code|wifi` taps Connect on the first device
+    /// found, then (`code`, `wifi`) fills in `-orynSetupCode <code>`, and
+    /// (`wifi`) proves it. Nothing here exists in a Release build.
+    private func debugAdvance() async {
+        let args = ProcessInfo.processInfo.arguments
+        guard let index = args.firstIndex(of: "-orynSetupAdvance"), args.indices.contains(index + 1) else { return }
+        let stage = args[index + 1]
+        for _ in 0..<40 {
+            try? await Task.sleep(for: .milliseconds(500))
+            if case .discovering = flow.state, let device = flow.ble.discovered.first {
+                flow.connect(to: device)
+                break
+            }
+        }
+        guard stage != "connect", let codeIndex = args.firstIndex(of: "-orynSetupCode"),
+              args.indices.contains(codeIndex + 1) else { return }
+        for _ in 0..<40 {
+            try? await Task.sleep(for: .milliseconds(500))
+            if case .enteringSetupCode = flow.state {
+                setupCode = args[codeIndex + 1]
+                if stage == "wifi" { proveEntry() }
+                return
+            }
+        }
+    }
+    #endif
 
     /// The device's refusal of codes until this time, while it lasts.
     private var lockedUntil: Date? {
@@ -183,7 +226,7 @@ struct SetupFlowView: View {
                          symbol: "dot.radiowaves.left.and.right", tone: .working)
             case .enteringSetupCode:
                 headline("Prove it's yours",
-                         "Being nearby isn't enough: enter the setup code from the label on your SensorDyme, or paste the text of its QR code.",
+                         "Being nearby isn't enough: enter the setup code from the label on your SensorDyme, or scan its QR code.",
                          symbol: "lock.shield", tone: .neutral)
             case .proving:
                 headline("Checking the setup code", "Your SensorDyme proves it knows the code too, before anything is sent.",
@@ -232,46 +275,21 @@ struct SetupFlowView: View {
         }
     }
 
-    /// The state as a symbol on a quiet tile, the title and one line of why.
-    /// The tile's colour follows the state's meaning (amber attention, red
-    /// failure); "done" stays bone — the device screen is where "working" is
+    /// The state as a symbol in a soft circle, the title and one line of why.
+    /// The circle's colour follows the state's meaning (amber attention, red
+    /// failure); "done" stays blue — the device screen is where "working" is
     /// said in green, from its own telemetry.
     private func headline(_ title: String, _ detail: String?, symbol: String, tone: Tone) -> some View {
-        VStack(alignment: .leading, spacing: SD.Space.sm) {
-            Image(systemName: symbol)
-                .sdScaledFont(20, relativeTo: .title3, weight: .regular)
-                .foregroundStyle(toneColor(tone))
-                .frame(width: 48, height: 48)
-                .background(
-                    RoundedRectangle(cornerRadius: SD.Radius.lg, style: .continuous)
-                        .fill(tone == .attention ? SD.Colors.warningMuted
-                              : tone == .failed ? SD.Colors.dangerMuted : SD.Colors.surfaceRaised)
-                )
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: SD.Space.xxs) {
-                Text(title)
-                    .sdScaledFont(26, relativeTo: .title, weight: .semibold)
-                    .foregroundStyle(SD.Colors.textPrimary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityAddTraits(.isHeader)
-                    .accessibilityIdentifier("setup.title")
-                if let detail {
-                    Text(detail)
-                        .font(SD.Typography.callout)
-                        .foregroundStyle(SD.Colors.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-        }
-        .padding(.top, SD.Space.xs)
+        DSHero(symbol: symbol, tone: dsTone(tone), title: title, detail: detail, working: tone == .working,
+               titleIdentifier: "setup.title")
+            .padding(.top, SD.Space.xs)
     }
 
-    private func toneColor(_ tone: Tone) -> Color {
+    private func dsTone(_ tone: Tone) -> DSTone {
         switch tone {
-        case .neutral, .done: SD.Colors.textPrimary
-        case .working: SD.Colors.textSecondary
-        case .attention: SD.Colors.warning
-        case .failed: SD.Colors.danger
+        case .neutral, .done, .working: .accent
+        case .attention: .warning
+        case .failed: .danger
         }
     }
 
@@ -303,7 +321,7 @@ struct SetupFlowView: View {
             case .claimCodeOffered(let reason):
                 claimOfferCard(reason: reason)
             case .choosingNetwork(let problem):
-                VStack(alignment: .leading, spacing: SD.Space.sm) {
+                VStack(alignment: .leading, spacing: SD.Space.md) {
                     localPairingCard
                     if let problem { warning(problem) }
                     networkList
@@ -316,11 +334,11 @@ struct SetupFlowView: View {
             case .enteringClaimCode(let problem):
                 claimCard(problem: problem)
             case .waitingForDevice(let elapsed):
-                VStack(alignment: .leading, spacing: SD.Space.sm) {
-                    progressCard
+                VStack(alignment: .leading, spacing: SD.Space.md) {
                     if elapsed > 30 {
                         warning("Still waiting. If \(flow.targetSSID) needs a browser sign-in (hotel or campus Wi-Fi) the device can't get through it.")
                     }
+                    progressCard
                 }
             case .choosingMode:
                 modeCard
@@ -345,20 +363,21 @@ struct SetupFlowView: View {
     }
 
     @ViewBuilder private var localPairingCard: some View {
-        VStack(alignment: .leading, spacing: SD.Space.xs) {
+        VStack(alignment: .leading, spacing: SD.Space.sm) {
             switch flow.ble.localEnrollment {
             case .idle:
                 EmptyView()
             case .enrolling:
-                Label("Pairing this iPhone with the camera…", systemImage: "lock.shield")
-                    .font(SD.Typography.callout)
-                    .foregroundStyle(SD.Colors.textSecondary)
+                HStack(spacing: SD.Space.sm) {
+                    ProgressView().controlSize(.small)
+                    Text("Pairing this iPhone with the camera…")
+                        .font(SD.Typography.callout)
+                        .foregroundStyle(SD.Colors.textSecondary)
+                }
+                .accessibilityElement(children: .combine)
             case .enrolled:
-                Label("This iPhone is paired. It can open the camera directly on its network, with or without the server or your account.",
-                      systemImage: "checkmark.shield")
-                    .font(SD.Typography.callout)
-                    .foregroundStyle(SD.Colors.textPrimary)
-                    .fixedSize(horizontal: false, vertical: true)
+                DSNotice("It can open the camera directly on its network, with or without the server or your account.",
+                         title: "This iPhone is paired", symbol: "checkmark.shield.fill", tone: .accent)
                     .accessibilityIdentifier("setup.paired")
                 Button {
                     flow.stop()
@@ -415,94 +434,92 @@ struct SetupFlowView: View {
                 .accessibilityElement(children: .combine)
             }
         }
+        .dsCard()
     }
 
+    /// Something in flight: what is happening in words beside a spinner, and
+    /// the checklist under it, every row from what the device reported.
     private func busyCard(_ text: String) -> some View {
-        SDCard {
-            VStack(alignment: .leading, spacing: SD.Space.md) {
-                SetupProgressView(steps: steps)
-                HStack(spacing: SD.Space.sm) {
-                    ProgressView().controlSize(.small)
-                    Text(text)
-                        .font(SD.Typography.callout)
-                        .foregroundStyle(SD.Colors.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .accessibilityElement(children: .combine)
+        VStack(alignment: .leading, spacing: SD.Space.md) {
+            HStack(spacing: SD.Space.sm) {
+                ProgressView().controlSize(.small).tint(SD.Colors.accent)
+                Text(text)
+                    .font(SD.Typography.callout)
+                    .foregroundStyle(SD.Colors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
+            .accessibilityElement(children: .combine)
+            DSRowDivider(inset: 0)
+            DSSetupChecklist(steps: steps)
         }
+        .dsCard()
     }
 
     private func warning(_ text: String) -> some View {
-        Label(text, systemImage: "exclamationmark.triangle.fill")
-            .font(SD.Typography.callout)
-            .foregroundStyle(SD.Colors.warning)
-            .fixedSize(horizontal: false, vertical: true)
+        DSNotice(text, symbol: "exclamationmark.triangle.fill", tone: .warning)
             .accessibilityIdentifier("setup.problem")
     }
 
     private var deviceList: some View {
-        VStack(alignment: .leading, spacing: SD.Space.md) {
+        VStack(alignment: .leading, spacing: SD.Space.lg) {
             if flow.ble.discovered.isEmpty {
-                SDCard {
-                    VStack(alignment: .leading, spacing: SD.Space.sm) {
-                        HStack(spacing: SD.Space.sm) {
-                            ProgressView().controlSize(.small)
-                            Text(flow.searchingSeconds > 0 ? "Searching… \(flow.searchingSeconds) s" : "Searching…")
-                                .font(SD.Typography.callout.monospacedDigit())
-                                .foregroundStyle(SD.Colors.textSecondary)
-                        }
-                        .accessibilityElement(children: .combine)
-                        if flow.searchingSeconds > 20 {
-                            Divider().overlay(SD.Colors.border)
-                            Text("Still nothing after \(flow.searchingSeconds) s")
-                                .font(SD.Typography.label)
-                                .foregroundStyle(SD.Colors.warning)
-                            Text("Check the device is powered on and you are within a few metres of it.")
-                                .font(SD.Typography.caption)
-                                .foregroundStyle(SD.Colors.textSecondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                            Button("Search again") { flow.recover(.searchAgain) }
-                                .buttonStyle(SDButtonStyle(kind: .secondary, fullWidth: false))
-                        }
+                VStack(alignment: .leading, spacing: SD.Space.sm) {
+                    HStack(spacing: SD.Space.sm) {
+                        ProgressView().controlSize(.small).tint(SD.Colors.accent)
+                        Text(flow.searchingSeconds > 0 ? "Searching… \(flow.searchingSeconds) s" : "Searching…")
+                            .font(SD.Typography.callout.monospacedDigit())
+                            .foregroundStyle(SD.Colors.textSecondary)
+                    }
+                    .accessibilityElement(children: .combine)
+                    if flow.searchingSeconds > 20 {
+                        DSRowDivider(inset: 0)
+                        Text("Still nothing after \(flow.searchingSeconds) s")
+                            .font(SD.Typography.label.weight(.semibold))
+                            .foregroundStyle(SD.Colors.warning)
+                        Text("Check the device is powered on and you are within a few metres of it.")
+                            .font(SD.Typography.caption)
+                            .foregroundStyle(SD.Colors.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Button("Search again") { flow.recover(.searchAgain) }
+                            .buttonStyle(SDButtonStyle(kind: .secondary, fullWidth: false))
                     }
                 }
-                VStack(alignment: .leading, spacing: SD.Space.sm) {
+                .dsCard()
+                DSGroup("Good to know") {
                     // The device advertises a custom service, which iOS Settings
                     // does not list. Someone who looks there sees nothing.
-                    hint("antenna.radiowaves.left.and.right",
+                    hint("eye.slash",
                          "Your SensorDyme won't appear in the iPhone's Bluetooth settings — only here. That's normal.")
+                    DSRowDivider()
                     // A device already on Wi-Fi accepts Bluetooth setup only for a
                     // few minutes after it starts (services/provisioning.py).
                     hint("arrow.clockwise",
                          "Moving one that's already set up to a new network? Unplug it for a few seconds and plug it back in — it accepts Bluetooth setup for 5 minutes after it starts.")
                 }
             } else if flow.ble.discovered.count == 1, let device = flow.ble.discovered.first {
-                SDCard {
-                    VStack(alignment: .leading, spacing: SD.Space.md) {
-                        HStack(spacing: SD.Space.sm) {
-                            Image(systemName: "dot.radiowaves.left.and.right")
-                                .foregroundStyle(SD.Colors.textPrimary)
-                                .accessibilityHidden(true)
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(device.name).font(SD.Typography.headline).foregroundStyle(SD.Colors.textPrimary)
-                                Text(device.proximity).font(SD.Typography.caption).foregroundStyle(SD.Colors.textTertiary)
-                            }
-                            Spacer(minLength: 0)
+                VStack(alignment: .leading, spacing: SD.Space.md) {
+                    HStack(spacing: SD.Space.md) {
+                        DSIconTile(symbol: "sensor.tag.radiowaves.forward.fill", tone: .accent, size: 48)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(device.name).font(SD.Typography.headline).foregroundStyle(SD.Colors.textPrimary)
+                            Label(device.proximity, systemImage: "wave.3.right")
+                                .font(SD.Typography.caption)
+                                .foregroundStyle(SD.Colors.textTertiary)
                         }
-                        .accessibilityElement(children: .combine)
-                        Button("Connect") { flow.connect(to: device) }
-                            .buttonStyle(SDButtonStyle(kind: .primary))
-                            .accessibilityIdentifier("setup.connect")
+                        Spacer(minLength: 0)
                     }
+                    .accessibilityElement(children: .combine)
+                    Button("Connect") { flow.connect(to: device) }
+                        .buttonStyle(SDButtonStyle(kind: .primary))
+                        .accessibilityIdentifier("setup.connect")
                 }
+                .dsCard()
             } else {
-                SDCard {
-                    VStack(alignment: .leading, spacing: SD.Space.sm) {
-                        ForEach(flow.ble.discovered) { device in
-                            DeviceRow(device: device) { flow.connect(to: device) }
-                            if device.id != flow.ble.discovered.last?.id { Divider().overlay(SD.Colors.border) }
-                        }
+                DSGroup("Nearby") {
+                    ForEach(flow.ble.discovered) { device in
+                        DeviceRow(device: device) { flow.connect(to: device) }
+                            .padding(.horizontal, SD.Space.xxs)
+                        if device.id != flow.ble.discovered.last?.id { DSRowDivider(inset: SD.Space.md) }
                     }
                 }
             }
@@ -510,17 +527,17 @@ struct SetupFlowView: View {
     }
 
     private func hint(_ symbol: String, _ text: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: SD.Space.sm) {
-            Image(systemName: symbol)
-                .sdScaledFont(12, relativeTo: .caption, weight: .medium)
-                .foregroundStyle(SD.Colors.textTertiary)
-                .frame(width: 16)
-                .accessibilityHidden(true)
+        HStack(alignment: .top, spacing: SD.Space.sm) {
+            DSIconTile(symbol: symbol, tone: .neutral)
             Text(text)
-                .font(SD.Typography.caption)
-                .foregroundStyle(SD.Colors.textTertiary)
+                .font(SD.Typography.callout)
+                .foregroundStyle(SD.Colors.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
         }
+        .padding(.horizontal, SD.Space.md)
+        .padding(.vertical, SD.Space.sm)
+        .accessibilityElement(children: .combine)
     }
 
     // MARK: Proof of possession
@@ -528,65 +545,75 @@ struct SetupFlowView: View {
     private func setupCodeCard(problem: String?, lockedUntil: Date?) -> some View {
         let remaining = lockedUntil.map { Int($0.timeIntervalSince(now).rounded(.up)) } ?? 0
         let locked = remaining > 0
-        return SDCard {
+        return VStack(alignment: .leading, spacing: SD.Space.md) {
             VStack(alignment: .leading, spacing: SD.Space.sm) {
-                SetupProgressView(steps: steps)
-                Divider().overlay(SD.Colors.border)
-                TextField("XXXX-XXXX-XXXX", text: $setupCode)
-                    .font(SD.Typography.body.monospaced())
-                    .textInputAutocapitalization(.characters)
-                    .autocorrectionDisabled()
-                    .textContentType(.oneTimeCode)
-                    .padding(SD.Space.sm)
-                    .background(RoundedRectangle(cornerRadius: SD.Radius.md, style: .continuous).fill(SD.Colors.field))
-                    .accessibilityLabel("Setup code")
-                    .accessibilityIdentifier("setup.code")
                 Button {
                     showScanner = true
                 } label: {
                     Label("Scan the QR code on the label", systemImage: "qrcode.viewfinder")
-                        .font(SD.Typography.callout)
                 }
-                .buttonStyle(SDRowButtonStyle(minHeight: 44))
-                .foregroundStyle(SD.Colors.accent)
+                .buttonStyle(SDButtonStyle(kind: .secondary))
                 .disabled(locked)
                 .accessibilityIdentifier("setup.code.scan")
+
+                HStack(spacing: SD.Space.sm) {
+                    Rectangle().fill(SD.Colors.border).frame(height: 0.5)
+                    Text("or type it")
+                        .font(SD.Typography.caption)
+                        .foregroundStyle(SD.Colors.textTertiary)
+                        .fixedSize()
+                    Rectangle().fill(SD.Colors.border).frame(height: 0.5)
+                }
+                .accessibilityHidden(true)
+
+                TextField("XXXX-XXXX-XXXX", text: $setupCode)
+                    .font(SD.Typography.title.monospaced())
+                    .multilineTextAlignment(.center)
+                    .textInputAutocapitalization(.characters)
+                    .autocorrectionDisabled()
+                    .textContentType(.oneTimeCode)
+                    .focused($codeFocused)
+                    .padding(.vertical, SD.Space.xs)
+                    .sdFieldSurface(focused: codeFocused)
+                    .accessibilityLabel("Setup code")
+                    .accessibilityIdentifier("setup.code")
                 Button {
                     if let text = UIPasteboard.general.string { setupCode = text }
                 } label: {
                     Label("Paste the QR code's text", systemImage: "doc.on.clipboard")
-                        .font(SD.Typography.caption)
+                        .font(SD.Typography.caption.weight(.medium))
+                        .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(SDRowButtonStyle(minHeight: 44))
                 .foregroundStyle(SD.Colors.accent)
                 .accessibilityIdentifier("setup.code.paste")
-                if let message = codeProblem ?? problem {
-                    Text(message)
-                        .font(SD.Typography.caption)
-                        .foregroundStyle(SD.Colors.danger)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityIdentifier("setup.code.problem")
-                }
-                if locked {
-                    // The device's own number, counted down: never a guess.
-                    Label("Your SensorDyme will accept a code again in \(remaining) s.", systemImage: "lock.fill")
-                        .font(SD.Typography.callout)
-                        .foregroundStyle(SD.Colors.warning)
-                        .accessibilityIdentifier("setup.code.locked")
-                }
-                Button(locked ? "Wait \(remaining) s" : "Continue") { proveEntry() }
+            }
+            .dsCard()
+
+            if let message = codeProblem ?? problem {
+                DSNotice(message, symbol: "exclamationmark.circle.fill", tone: .danger)
+                    .accessibilityIdentifier("setup.code.problem")
+            }
+            if locked {
+                // The device's own number, counted down: never a guess.
+                DSNotice("Your SensorDyme will accept a code again in \(remaining) s.",
+                         symbol: "lock.fill", tone: .warning)
+                    .accessibilityIdentifier("setup.code.locked")
+            }
+            Button(locked ? "Wait \(remaining) s" : "Continue") { proveEntry() }
                 .buttonStyle(SDButtonStyle(kind: .primary))
                 .disabled(setupCode.trimmingCharacters(in: .whitespaces).isEmpty || locked)
                 .accessibilityIdentifier("setup.prove")
-                Text("Your SensorDyme proves it knows this code too, before your Wi-Fi password is sent — encrypted, to this device only.")
-                    .font(SD.Typography.caption)
-                    .foregroundStyle(SD.Colors.textTertiary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            Label("Your SensorDyme proves it knows this code too, before your Wi-Fi password is sent — encrypted, to this device only.",
+                  systemImage: "lock.shield")
+                .font(SD.Typography.caption)
+                .foregroundStyle(SD.Colors.textTertiary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
     private func proveEntry() {
+        codeFocused = false
         if let entryProblem = flow.prove(entry: setupCode) {
             codeProblem = SetupCodeEntry.message(entryProblem)
         } else {
@@ -597,75 +624,88 @@ struct SetupFlowView: View {
     // MARK: Wi-Fi
 
     private var networkList: some View {
-        VStack(alignment: .leading, spacing: SD.Space.sm) {
-            SDCard {
-                VStack(alignment: .leading, spacing: SD.Space.sm) {
-                    if flow.ble.networks.isEmpty, flow.ble.scanningNetworks {
-                        HStack(spacing: SD.Space.sm) {
-                            ProgressView().controlSize(.small)
-                            Text("Scanning for Wi-Fi…").font(SD.Typography.callout).foregroundStyle(SD.Colors.textSecondary)
-                        }
-                        .frame(minHeight: 56)
-                    } else if let problem = flow.ble.networkProblem {
-                        // "The app never managed to ask", not "the device saw nothing".
-                        Label(problem, systemImage: "exclamationmark.triangle.fill")
-                            .font(SD.Typography.callout)
-                            .foregroundStyle(SD.Colors.warning)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Button("Try again") { flow.ble.refreshNetworks() }
-                            .buttonStyle(SDButtonStyle(kind: .secondary, fullWidth: false))
-                    } else if flow.ble.networks.isEmpty {
-                        Text("Your SensorDyme can't see any Wi-Fi from where it is.")
-                            .font(SD.Typography.callout)
-                            .foregroundStyle(SD.Colors.textPrimary)
-                        Text("Move it closer to your router, or type a network name below.")
-                            .font(SD.Typography.caption)
-                            .foregroundStyle(SD.Colors.textSecondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Button("Search again") { flow.ble.refreshNetworks() }
-                            .buttonStyle(SDButtonStyle(kind: .secondary, fullWidth: false))
-                    } else {
-                        ForEach(flow.ble.networks) { network in
-                            NetworkRow(network: network, isSelected: selectedSSID == network.ssid) {
-                                selectedSSID = network.ssid
-                                selectedSecured = network.secured
-                                showPasswordEntry = true
-                            }
-                            if network.id != flow.ble.networks.last?.id { Divider().overlay(SD.Colors.border) }
-                        }
-                    }
-                }
-            }
-
-            HStack(spacing: SD.Space.sm) {
-                if !flow.ble.networks.isEmpty {
-                    Text(flow.ble.networks.count == 1 ? "1 network" : "\(flow.ble.networks.count) networks")
-                        .font(SD.Typography.caption)
-                        .foregroundStyle(SD.Colors.textTertiary)
-                }
-                Spacer()
-                Button("Other network…") {
-                    // Hidden networks never appear in a scan.
-                    selectedSSID = ""
-                    selectedSecured = true
-                    showPasswordEntry = true
-                }
-                .buttonStyle(SDButtonStyle(kind: .tertiary, fullWidth: false))
+        VStack(alignment: .leading, spacing: SD.Space.xs) {
+            HStack(alignment: .center, spacing: SD.Space.xs) {
+                Text(flow.ble.networks.isEmpty ? "Networks" : (flow.ble.networks.count == 1 ? "1 network" : "\(flow.ble.networks.count) networks"))
+                    .font(SD.Typography.headline)
+                    .foregroundStyle(SD.Colors.textPrimary)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: SD.Space.xs)
                 if flow.ble.scanningNetworks {
                     HStack(spacing: SD.Space.xxs) {
                         ProgressView().controlSize(.small)
                         Text("Refreshing").font(SD.Typography.caption).foregroundStyle(SD.Colors.textTertiary)
                     }
                     .frame(minHeight: 44)
+                    .accessibilityElement(children: .combine)
                 } else {
                     Button { flow.ble.refreshNetworks() } label: {
-                        Label("Refresh", systemImage: "arrow.clockwise").font(SD.Typography.caption)
+                        Label("Refresh", systemImage: "arrow.clockwise")
+                            .font(SD.Typography.caption.weight(.semibold))
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
                     }
-                    .buttonStyle(SDRowButtonStyle(minHeight: 44))
-                    .fixedSize()
+                    .buttonStyle(.plain)
                     .foregroundStyle(SD.Colors.accent)
                 }
             }
+            .padding(.horizontal, SD.Space.xxs)
+
+            VStack(alignment: .leading, spacing: 0) {
+                if flow.ble.networks.isEmpty, flow.ble.scanningNetworks {
+                    HStack(spacing: SD.Space.sm) {
+                        ProgressView().controlSize(.small)
+                        Text("Scanning for Wi-Fi…").font(SD.Typography.callout).foregroundStyle(SD.Colors.textSecondary)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+                    .padding(.horizontal, SD.Space.md)
+                } else if let problem = flow.ble.networkProblem {
+                    // "The app never managed to ask", not "the device saw nothing".
+                    VStack(alignment: .leading, spacing: SD.Space.sm) {
+                        DSNotice(problem, symbol: "exclamationmark.triangle.fill", tone: .warning)
+                        Button("Try again") { flow.ble.refreshNetworks() }
+                            .buttonStyle(SDButtonStyle(kind: .secondary, fullWidth: false))
+                    }
+                    .padding(SD.Space.sm)
+                } else if flow.ble.networks.isEmpty {
+                    VStack(alignment: .leading, spacing: SD.Space.xs) {
+                        Text("Your SensorDyme can't see any Wi-Fi from where it is.")
+                            .font(SD.Typography.callout)
+                            .foregroundStyle(SD.Colors.textPrimary)
+                        Text("Move it closer to your router, or choose Other network below.")
+                            .font(SD.Typography.caption)
+                            .foregroundStyle(SD.Colors.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Button("Search again") { flow.ble.refreshNetworks() }
+                            .buttonStyle(SDButtonStyle(kind: .secondary, fullWidth: false))
+                    }
+                    .padding(SD.Space.md)
+                } else {
+                    ForEach(flow.ble.networks) { network in
+                        NetworkRow(network: network, isSelected: selectedSSID == network.ssid) {
+                            selectedSSID = network.ssid
+                            selectedSecured = network.secured
+                            showPasswordEntry = true
+                        }
+                        .padding(.horizontal, SD.Space.xxs)
+                        if network.id != flow.ble.networks.last?.id { DSRowDivider(inset: SD.Space.md + 24 + SD.Space.sm) }
+                    }
+                }
+                DSRowDivider(inset: 0)
+                Button {
+                    // Hidden networks never appear in a scan.
+                    selectedSSID = ""
+                    selectedSecured = true
+                    showPasswordEntry = true
+                } label: {
+                    DSRow("Other network…", symbol: "plus", tone: .neutral, accessory: .none,
+                          titleColor: SD.Colors.accent)
+                }
+                .buttonStyle(DSRowButtonStyle())
+                .accessibilityIdentifier("setup.wifi.other")
+            }
+            .clipShape(RoundedRectangle(cornerRadius: SD.Radius.lg, style: .continuous))
+            .background(DSCardBackground(lift: 0.8))
         }
         .sheet(isPresented: $showPasswordEntry) {
             // The sheet keeps its own copy of what is typed: this screen
@@ -682,101 +722,105 @@ struct SetupFlowView: View {
     /// The device can't add itself (docs/PAIRING_BACKEND_BINDING.md §6.2): say
     /// why, and offer the typed claim code behind one button, never unasked.
     private func claimOfferCard(reason: String) -> some View {
-        VStack(alignment: .leading, spacing: SD.Space.sm) {
-            SDCard {
-                VStack(alignment: .leading, spacing: SD.Space.sm) {
-                    SetupProgressView(steps: steps)
-                    Text(reason)
-                        .font(SD.Typography.callout)
-                        .foregroundStyle(SD.Colors.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityIdentifier("setup.claim.reason")
-                }
-            }
+        VStack(alignment: .leading, spacing: SD.Space.md) {
+            DSNotice(reason, symbol: "info.circle.fill", tone: .warning)
+                .accessibilityIdentifier("setup.claim.reason")
             Button(Onboarding.Recovery.enterClaimCode.title) { flow.chooseClaimCode() }
                 .buttonStyle(SDButtonStyle(kind: .primary))
                 .accessibilityIdentifier("setup.claim.useCode")
             Button(Onboarding.Recovery.closeSetup.title) { flow.stop(); dismiss() }
                 .buttonStyle(SDButtonStyle(kind: .secondary))
                 .accessibilityIdentifier("setup.claim.close")
+            checklistCard
         }
     }
 
     private func claimCard(problem: String?) -> some View {
-        SDCard {
+        VStack(alignment: .leading, spacing: SD.Space.md) {
             VStack(alignment: .leading, spacing: SD.Space.sm) {
-                SetupProgressView(steps: steps)
-                Divider().overlay(SD.Colors.border)
                 TextField("1A2B-3C4D-5E6F", text: $claimCode)
-                    .font(SD.Typography.body.monospaced())
+                    .font(SD.Typography.title.monospaced())
+                    .multilineTextAlignment(.center)
                     .textInputAutocapitalization(.characters)
                     .autocorrectionDisabled()
-                    .padding(SD.Space.sm)
-                    .background(RoundedRectangle(cornerRadius: SD.Radius.md, style: .continuous).fill(SD.Colors.field))
+                    .focused($claimFocused)
+                    .padding(.vertical, SD.Space.xs)
+                    .sdFieldSurface(focused: claimFocused)
                     .accessibilityLabel("Claim code")
                     .accessibilityIdentifier("setup.claimCode")
-                Text("Not the setup code: the claim code links this SensorDyme to your account. It's on the card in the box.")
+                Label("Not the setup code: the claim code links this SensorDyme to your account. It's on the card in the box.",
+                      systemImage: "creditcard")
                     .font(SD.Typography.caption)
                     .foregroundStyle(SD.Colors.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
-                if let problem {
-                    Text(problem)
-                        .font(SD.Typography.caption)
-                        .foregroundStyle(SD.Colors.danger)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityIdentifier("setup.claim.problem")
-                }
-                Button("Add to my account") {
-                    if flow.submitClaim(code: claimCode) { claimCode = "" }
-                }
-                .buttonStyle(SDButtonStyle(kind: .primary))
-                .disabled(Onboarding.normalizeClaimCode(claimCode) == nil)
-                .accessibilityIdentifier("setup.claim")
             }
+            .dsCard()
+            if let problem {
+                DSNotice(problem, symbol: "exclamationmark.circle.fill", tone: .danger)
+                    .accessibilityIdentifier("setup.claim.problem")
+            }
+            Button("Add to my account") {
+                claimFocused = false
+                if flow.submitClaim(code: claimCode) { claimCode = "" }
+            }
+            .buttonStyle(SDButtonStyle(kind: .primary))
+            .disabled(Onboarding.normalizeClaimCode(claimCode) == nil)
+            .accessibilityIdentifier("setup.claim")
         }
     }
 
     // MARK: Monitoring mode
 
     private var modeCard: some View {
-        VStack(alignment: .leading, spacing: SD.Space.sm) {
-            SDCard {
-                VStack(alignment: .leading, spacing: SD.Space.sm) {
-                    if flow.modes.isEmpty {
-                        HStack(spacing: SD.Space.sm) {
-                            ProgressView().controlSize(.small)
-                            Text("Asking what it can run…").font(SD.Typography.callout).foregroundStyle(SD.Colors.textSecondary)
-                        }
+        VStack(alignment: .leading, spacing: SD.Space.md) {
+            VStack(alignment: .leading, spacing: 0) {
+                if flow.modes.isEmpty {
+                    HStack(spacing: SD.Space.sm) {
+                        ProgressView().controlSize(.small)
+                        Text("Asking what it can run…").font(SD.Typography.callout).foregroundStyle(SD.Colors.textSecondary)
                     }
-                    ForEach(flow.modes, id: \.id) { mode in
-                        Button {
-                            if mode.available { chosenMode = mode.id }
-                        } label: {
-                            HStack(alignment: .firstTextBaseline, spacing: SD.Space.sm) {
-                                Image(systemName: chosenMode == mode.id ? "largecircle.fill.circle" : "circle")
-                                    .foregroundStyle(mode.available ? SD.Colors.accent : SD.Colors.textTertiary)
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(mode.title)
-                                        .font(SD.Typography.body)
-                                        .foregroundStyle(mode.available ? SD.Colors.textPrimary : SD.Colors.textTertiary)
-                                    Text(mode.available ? mode.detail : (mode.reason ?? "Not available on this device"))
-                                        .font(SD.Typography.caption)
-                                        .foregroundStyle(SD.Colors.textTertiary)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                        .multilineTextAlignment(.leading)
-                                }
-                                Spacer(minLength: 0)
+                    .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+                    .padding(.horizontal, SD.Space.md)
+                    .accessibilityElement(children: .combine)
+                }
+                ForEach(flow.modes, id: \.id) { mode in
+                    if mode.id != flow.modes.first?.id { DSRowDivider(inset: SD.Space.md + 24 + SD.Space.sm) }
+                    Button {
+                        if mode.available { chosenMode = mode.id }
+                    } label: {
+                        HStack(alignment: .center, spacing: SD.Space.sm) {
+                            Image(systemName: chosenMode == mode.id ? "checkmark.circle.fill" : "circle")
+                                .sdScaledFont(20, relativeTo: .title3)
+                                .foregroundStyle(mode.available ? (chosenMode == mode.id ? SD.Colors.accent : SD.Colors.borderStrong)
+                                                 : SD.Colors.textDisabled)
+                                .frame(width: 24)
+                                .accessibilityHidden(true)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(mode.title)
+                                    .font(SD.Typography.body.weight(chosenMode == mode.id ? .semibold : .regular))
+                                    .foregroundStyle(mode.available ? SD.Colors.textPrimary : SD.Colors.textTertiary)
+                                Text(mode.available ? mode.detail : (mode.reason ?? "Not available on this device"))
+                                    .font(SD.Typography.caption)
+                                    .foregroundStyle(SD.Colors.textTertiary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .multilineTextAlignment(.leading)
                             }
-                            .frame(minHeight: 44)
-                            .contentShape(Rectangle())
+                            Spacer(minLength: 0)
                         }
-                        .buttonStyle(.plain)
-                        .disabled(!mode.available)
-                        .accessibilityIdentifier("setup.mode.\(mode.id)")
-                        .accessibilityAddTraits(chosenMode == mode.id ? .isSelected : [])
+                        .padding(.horizontal, SD.Space.md)
+                        .padding(.vertical, SD.Space.sm)
+                        .frame(minHeight: 56)
+                        .background(chosenMode == mode.id ? SD.Colors.accentMuted : Color.clear)
+                        .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
+                    .disabled(!mode.available)
+                    .accessibilityIdentifier("setup.mode.\(mode.id)")
+                    .accessibilityAddTraits(chosenMode == mode.id ? .isSelected : [])
                 }
             }
+            .clipShape(RoundedRectangle(cornerRadius: SD.Radius.lg, style: .continuous))
+            .background(DSCardBackground(lift: 0.8))
             Button("Start watching") { if let chosenMode { flow.chooseMode(chosenMode) } }
                 .buttonStyle(SDButtonStyle(kind: .primary))
                 .disabled(chosenMode == nil)
@@ -789,14 +833,18 @@ struct SetupFlowView: View {
 
     // MARK: Progress, done, failure
 
+    private var checklistCard: some View {
+        DSSetupChecklist(steps: steps).dsCard()
+    }
+
     private var progressCard: some View {
-        SDCard { SetupProgressView(steps: steps) }
+        checklistCard
     }
 
     private var readySummary: some View {
-        VStack(alignment: .leading, spacing: SD.Space.sm) {
-            SDCard { SetupProgressView(steps: steps) }
+        VStack(alignment: .leading, spacing: SD.Space.md) {
             if flow.localURL != nil { DeviceReadinessCard(baseURL: flow.localURL) }
+            checklistCard
             Button("Done") {
                 flow.stop()
                 Task {
@@ -810,22 +858,15 @@ struct SetupFlowView: View {
     }
 
     private func failureCard(_ failure: Onboarding.Failure) -> some View {
-        VStack(alignment: .leading, spacing: SD.Space.sm) {
-            SDCard {
-                VStack(alignment: .leading, spacing: SD.Space.sm) {
-                    SetupProgressView(steps: steps)
-                    Text(failure.reason)
-                        .font(SD.Typography.callout)
-                        .foregroundStyle(SD.Colors.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityIdentifier("setup.failure")
-                }
-            }
+        VStack(alignment: .leading, spacing: SD.Space.md) {
+            DSNotice(failure.reason, symbol: "exclamationmark.triangle.fill", tone: .danger)
+                .accessibilityIdentifier("setup.failure")
             ForEach(Array(failure.recoveries.enumerated()), id: \.element) { index, recovery in
                 Button(recovery.title) { flow.recover(recovery) }
                     .buttonStyle(SDButtonStyle(kind: index == 0 ? .primary : .secondary))
                     .accessibilityIdentifier("setup.recover.\(recovery.rawValue)")
             }
+            checklistCard
         }
     }
 
@@ -862,76 +903,84 @@ private struct PasswordSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                Group {
-                    if initialSSID.isEmpty {
-                        Section("Network name") {
-                            TextField("Exactly as it appears", text: $ssid)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                                .focused($focus, equals: .ssid)
-                                .submitLabel(.next)
-                                .onSubmit { focus = .password }
-                        }
-                    }
+            ScrollView {
+                VStack(alignment: .leading, spacing: SD.Space.lg) {
+                    DSHero(symbol: secured ? "wifi" : "wifi.exclamationmark", tone: .accent,
+                           title: initialSSID.isEmpty ? "Other network" : initialSSID,
+                           detail: secured
+                               ? "Enter the Wi-Fi password. It goes straight to your SensorDyme over Bluetooth, encrypted."
+                               : "This network is open — no password needed.")
 
-                    if secured {
-                        Section("Password") {
-                            HStack {
-                                Group {
-                                    if reveal {
-                                        TextField("Wi-Fi password", text: $password)
-                                    } else {
-                                        SecureField("Wi-Fi password", text: $password)
-                                    }
-                                }
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                                .textContentType(.password)
-                                .focused($focus, equals: .password)
-                                .submitLabel(.go)
-                                .onSubmit(submit)
-                                .accessibilityIdentifier("setup.wifi.password")
-
-                                // Long random passwords typed on a phone: being able
-                                // to check what you typed saves a failed join.
-                                Button { reveal.toggle() } label: {
-                                    Image(systemName: reveal ? "eye.slash" : "eye")
-                                        .foregroundStyle(SD.Colors.textSecondary)
-                                        .frame(minWidth: 44, minHeight: 44)
-                                        .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel(reveal ? "Hide password" : "Show password")
+                    VStack(alignment: .leading, spacing: SD.Space.sm) {
+                        if initialSSID.isEmpty {
+                            VStack(alignment: .leading, spacing: SD.Space.xs) {
+                                fieldLabel("Network name")
+                                TextField("Exactly as it appears", text: $ssid)
+                                    .textInputAutocapitalization(.never)
+                                    .autocorrectionDisabled()
+                                    .focused($focus, equals: .ssid)
+                                    .submitLabel(.next)
+                                    .onSubmit { focus = .password }
+                                    .sdFieldSurface(focused: focus == .ssid)
+                                    .accessibilityLabel("Network name")
                             }
-
-                            Text("Sent straight to your SensorDyme over Bluetooth. It isn't stored on this phone or sent anywhere else.")
-                                .font(SD.Typography.caption)
-                                .foregroundStyle(SD.Colors.textTertiary)
                         }
-                    } else {
-                        Section {
-                            Label("This network is open — no password needed.", systemImage: "lock.open")
-                                .font(SD.Typography.callout)
-                                .foregroundStyle(SD.Colors.textSecondary)
+
+                        if secured {
+                            VStack(alignment: .leading, spacing: SD.Space.xs) {
+                                fieldLabel("Password")
+                                HStack(spacing: SD.Space.xs) {
+                                    Group {
+                                        if reveal {
+                                            TextField("Wi-Fi password", text: $password)
+                                        } else {
+                                            SecureField("Wi-Fi password", text: $password)
+                                        }
+                                    }
+                                    .textInputAutocapitalization(.never)
+                                    .autocorrectionDisabled()
+                                    .textContentType(.password)
+                                    .focused($focus, equals: .password)
+                                    .submitLabel(.go)
+                                    .onSubmit(submit)
+                                    .accessibilityIdentifier("setup.wifi.password")
+
+                                    // Long random passwords typed on a phone: being able
+                                    // to check what you typed saves a failed join.
+                                    Button { reveal.toggle() } label: {
+                                        Image(systemName: reveal ? "eye.slash" : "eye")
+                                            .foregroundStyle(SD.Colors.textSecondary)
+                                            .frame(minWidth: 44, minHeight: 44)
+                                            .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel(reveal ? "Hide password" : "Show password")
+                                }
+                                .padding(.vertical, -SD.Space.xs)
+                                .sdFieldSurface(focused: focus == .password)
+                                Text("Sent straight to your SensorDyme over Bluetooth. It isn't stored on this phone or sent anywhere else.")
+                                    .font(SD.Typography.caption)
+                                    .foregroundStyle(SD.Colors.textTertiary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .padding(.horizontal, SD.Space.xxs)
+                            }
                         }
                     }
 
-                    Section {
-                        Button(action: submit) {
-                            Text("Connect SensorDyme").frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(SDButtonStyle(kind: .primary))
-                        .disabled(!canSubmit)
-                        .listRowInsets(EdgeInsets())
-                        .listRowBackground(Color.clear)
-                        .accessibilityIdentifier("setup.wifi.send")
+                    Button(action: submit) {
+                        Text("Connect SensorDyme").frame(maxWidth: .infinity)
                     }
+                    .buttonStyle(SDButtonStyle(kind: .primary))
+                    .disabled(!canSubmit)
+                    .accessibilityIdentifier("setup.wifi.send")
                 }
-                .orynRows()
+                .padding(.horizontal, SD.Space.md)
+                .padding(.top, SD.Space.sm)
+                .padding(.bottom, SD.Space.xl)
             }
-            .orynFormStyle()
-            .navigationTitle(initialSSID.isEmpty ? "Other network" : initialSSID)
+            .scrollDismissesKeyboard(.interactively)
+            .orynScreen()
+            .navigationTitle("Wi-Fi")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -941,6 +990,13 @@ private struct PasswordSheet: View {
             .task { focus = initialSSID.isEmpty ? .ssid : (secured ? .password : nil) }
         }
         .tint(SD.Colors.accent)
+    }
+
+    private func fieldLabel(_ text: String) -> some View {
+        Text(text)
+            .font(SD.Typography.label)
+            .foregroundStyle(SD.Colors.textSecondary)
+            .padding(.horizontal, SD.Space.xxs)
     }
 
     /// WPA keys are at least 8 characters: refusing a shorter one here beats a

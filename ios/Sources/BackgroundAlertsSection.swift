@@ -31,17 +31,9 @@ struct BackgroundAlertsSection: View {
 
     var body: some View {
         // Headed by what it is, not by the page's own title said again (M8.4).
-        Section("Push alerts through ntfy") {
-            VStack(alignment: .leading, spacing: SD.Space.xs) {
-                Label(
-                    "ORYN EDGE's own notifications only arrive while the app is open. These reach your phone even when it's closed, as long as your SensorDyme is on and online and the ntfy app is subscribed to your channel.",
-                    systemImage: "bell.badge"
-                )
-                .font(SD.Typography.callout)
-                .foregroundStyle(SD.Colors.textPrimary)
-                .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(.vertical, SD.Space.xxs)
+        VStack(alignment: .leading, spacing: SD.Space.xl) {
+            DSHero(symbol: "bell.badge.fill", tone: .danger, title: "Alerts when the app is closed",
+                   detail: "ORYN EDGE's own notifications only arrive while the app is open. Push alerts through ntfy reach your phone even when it's closed, as long as your SensorDyme is on and online and the ntfy app is subscribed to your channel.")
 
             if topic.isEmpty {
                 Button {
@@ -56,93 +48,98 @@ struct BackgroundAlertsSection: View {
                 }
                 .buttonStyle(SDButtonStyle(kind: .primary))
             } else {
-                VStack(alignment: .leading, spacing: SD.Space.xs) {
-                    Text("Your private alert channel")
-                        .font(SD.Typography.caption)
-                        .foregroundStyle(SD.Colors.textTertiary)
-                    HStack {
+                DSGroup("Your private alert channel") {
+                    HStack(spacing: SD.Space.sm) {
+                        DSIconTile(symbol: "lock.fill", tone: .accent)
                         Text(topic)
-                            .font(SD.Typography.caption.monospaced())
+                            .font(SD.Typography.mono)
                             .foregroundStyle(SD.Colors.textPrimary)
                             .lineLimit(1)
                             .truncationMode(.middle)
-                        Spacer()
+                        Spacer(minLength: SD.Space.xs)
                         Button {
                             UIPasteboard.general.string = topic
                         } label: {
                             Image(systemName: "doc.on.doc")
+                                .foregroundStyle(SD.Colors.accent)
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
                         }
-                        .buttonStyle(SDRowButtonStyle(minHeight: 44))
-                        .fixedSize()
+                        .buttonStyle(SDPressStyle(scale: 0.9))
                         .accessibilityLabel("Copy channel name")
                     }
-
+                    .padding(.leading, SD.Space.md)
+                    .padding(.trailing, SD.Space.xs)
+                    .padding(.vertical, SD.Space.xxs)
+                    DSRowDivider(inset: SD.Space.md)
                     steps
+                        .padding(SD.Space.md)
+                }
 
-                    HStack(spacing: SD.Space.xs) {
-                        Button {
-                            Task { await save() }
-                        } label: {
-                            HStack(spacing: SD.Space.xs) {
-                                Text(saved ? "Saved" : "Save")
-                                SDProgress(phase: progress.phase)
-                            }
+                VStack(spacing: SD.Space.sm) {
+                    Button {
+                        Task { await save() }
+                    } label: {
+                        HStack(spacing: SD.Space.xs) {
+                            Text(saved ? "Saved" : "Save")
+                            SDProgress(phase: progress.phase)
                         }
-                        .buttonStyle(SDButtonStyle(kind: .primary, fullWidth: false))
-                        .disabled(saving)
-
-                        Button("New channel") { topic = Self.freshTopic() }
-                            .buttonStyle(SDButtonStyle(kind: .tertiary, fullWidth: false))
                     }
+                    .buttonStyle(SDButtonStyle(kind: .primary))
+                    .disabled(saving)
+
+                    Button("New channel") { topic = Self.freshTopic() }
+                        .buttonStyle(SDButtonStyle(kind: .tertiary))
 
                     // There is no way to read the account's settings back from
                     // this server, so say what this line is actually based on.
-                    Text(saved && state.isDemo
-                         ? "Demo account: nothing was sent to a server, so no alerts will arrive on this channel."
-                         : saved
-                         ? "Saved to your account from this phone. This server can't send saved settings back, so another phone won't show it here."
-                         : (savedTopic.isEmpty
-                            ? "Not saved yet. Alerts won't arrive until you tap Save."
-                            : "Not saved yet — the server still uses the channel this phone saved before."))
-                        .font(SD.Typography.caption)
-                        .foregroundStyle(saved ? SD.Colors.textTertiary : SD.Colors.warning)
-                        .fixedSize(horizontal: false, vertical: true)
+                    DSNotice(saved && state.isDemo
+                             ? "Demo account: nothing was sent to a server, so no alerts will arrive on this channel."
+                             : saved
+                             ? "Saved to your account from this phone. This server can't send saved settings back, so another phone won't show it here."
+                             : (savedTopic.isEmpty
+                                ? "Not saved yet. Alerts won't arrive until you tap Save."
+                                : "Not saved yet — the server still uses the channel this phone saved before."),
+                             symbol: saved ? "checkmark.circle.fill" : "pencil.circle.fill",
+                             tone: saved ? .neutral : .warning)
                 }
             }
 
             if let problem {
-                Label(problem, systemImage: "exclamationmark.circle")
-                    .font(SD.Typography.caption)
-                    .foregroundStyle(SD.Colors.danger)
-                    .fixedSize(horizontal: false, vertical: true)
+                DSNotice(problem, symbol: "exclamationmark.circle.fill", tone: .danger)
             }
 
             Text("Alerts go out through ntfy.sh, which is free and needs no Apple account. They arrive branded \"ntfy\" — a native ORYN EDGE push needs a paid Apple Developer membership, and swapping to it changes nothing about which alerts are sent.")
                 .font(SD.Typography.caption)
                 .foregroundStyle(SD.Colors.textTertiary)
                 .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, SD.Space.xxs)
         }
     }
 
     private var steps: some View {
-        VStack(alignment: .leading, spacing: SD.Space.xxs) {
+        VStack(alignment: .leading, spacing: SD.Space.sm) {
             stepRow(1, "Install the free ntfy app from the App Store")
             stepRow(2, "In ntfy, tap + and subscribe to the channel above")
             stepRow(3, "Save here — that's it")
         }
-        .padding(.vertical, SD.Space.xxs)
     }
 
     private func stepRow(_ number: Int, _ text: String) -> some View {
-        HStack(alignment: .top, spacing: SD.Space.xs) {
-            Image(systemName: "\(number).circle.fill")
-                .font(SD.Typography.caption)
+        HStack(alignment: .firstTextBaseline, spacing: SD.Space.sm) {
+            Text("\(number)")
+                .font(SD.Typography.caption.weight(.bold).monospacedDigit())
                 .foregroundStyle(SD.Colors.accent)
+                .frame(width: 22, height: 22)
+                .background(Circle().fill(SD.Colors.accentMuted))
+                .accessibilityHidden(true)
             Text(text)
-                .font(SD.Typography.caption)
+                .font(SD.Typography.callout)
                 .foregroundStyle(SD.Colors.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Step \(number): \(text)")
     }
 
     private func save() async {

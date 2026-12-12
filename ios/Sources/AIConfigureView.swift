@@ -64,57 +64,55 @@ struct AIConfigureView: View {
                      activationFailed: activationFailed)
     }
 
+    /// What is typed in the composer. Sending moves it into `prompt` (the
+    /// request being answered, shown as the person's message), so a retry
+    /// after a superseded draft still has the words it was asked with.
+    @State private var draft = ""
+    @FocusState private var composerFocused: Bool
+
+    /// Whether the conversation has started: a request was sent (or is the
+    /// one the screen opened with) and there is something to show for it.
+    private var conversing: Bool {
+        !prompt.isEmpty && (thinking || proposal != nil || errorMessage != nil)
+    }
+
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    requestSection
-                    if let errorMessage, !activationFailed {
-                        problem(errorMessage)
-                            .padding(.top, SD.Space.md)
-                    }
-                    if let notice {
-                        Label(notice, systemImage: "arrow.triangle.2.circlepath")
-                            .font(SD.Typography.callout)
-                            .foregroundStyle(SD.Colors.warning)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .padding(.top, SD.Space.md)
-                    }
-                    if let proposal {
-                        understoodSection(proposal)
-                            .padding(.top, SD.Space.xl)
-                        if !proposal.rules.isEmpty {
-                            VStack(alignment: .leading, spacing: SD.Space.sm) {
-                                SDSectionHeader(title: proposal.rules.count == 1 ? "The rule" : "The rules")
-                                ForEach(Array(proposal.rules.enumerated()), id: \.offset) { index, _ in
-                                    ruleEditor(index)
-                                }
-                            }
-                            .padding(.top, SD.Space.xl)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: SD.Space.lg) {
+                        deviceContext.id("jupiter.top")
+                        if conversing {
+                            conversation
+                            // The next question, at the end of the thread
+                            // like a reply box.
+                            composer
+                                .padding(.top, SD.Space.sm)
+                        } else {
+                            welcome
                         }
-                        if !proposal.unsupported.isEmpty {
-                            limitationsSection(proposal.unsupported)
-                                .padding(.top, SD.Space.xl)
-                        }
-                        if !proposal.isEmpty && !applied {
-                            previewCard(proposal)
-                                .padding(.top, SD.Space.xl)
-                        }
-                        activateSection(proposal)
-                            .padding(.top, SD.Space.lg)
+                        Color.clear.frame(height: 1).id("jupiter.end")
                     }
+                    .padding(.horizontal, SD.Space.md)
+                    .padding(.top, SD.Space.xs)
+                    .padding(.bottom, SD.Space.xl)
+                    .animation(SD.Motion.resolved(SD.Motion.standard, reduceMotion: reduceMotion), value: phase)
+                    .animation(SD.Motion.resolved(SD.Motion.standard, reduceMotion: reduceMotion), value: conversing)
                 }
-                .padding(.horizontal, SD.Space.md)
-                .padding(.bottom, SD.Space.xl)
-                .animation(SD.Motion.resolved(SD.Motion.standard, reduceMotion: reduceMotion), value: phase)
+                .scrollDismissesKeyboard(.interactively)
+                .onChange(of: thinking) { _, isThinking in
+                    // A new request starts a new thread: back to its top, the
+                    // request just under the device it is for.
+                    guard isThinking else { return }
+                    sdWithAnimation(SD.Motion.standard) { proxy.scrollTo("jupiter.top", anchor: .top) }
+                }
             }
             .orynScreen()
-            .scrollDismissesKeyboard(.interactively)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .principal) {
                     HStack(spacing: 8) {
-                        OrynMark(height: 14)
+                        OrynMark(height: 14, color: SD.Colors.signal)
                         Text("Ask Jupiter")
                             .font(.system(.callout).weight(.semibold))  // 16 pt by default, as designed
                             .foregroundStyle(SD.Colors.textPrimary)
@@ -136,6 +134,9 @@ struct AIConfigureView: View {
         }
         .tint(SD.Colors.accent)
         .presentationBackground(SD.Colors.background)
+        // A pull down at the top of a reading scrolls nothing and must not
+        // throw the reading away either: Done closes it, a swipe does not.
+        .interactiveDismissDisabled(conversing)
         // Success only when the DEVICE runs it; an error when it refuses.
         .sensoryFeedback(trigger: followUpKind) { _, new in
             switch new {
@@ -147,11 +148,22 @@ struct AIConfigureView: View {
         .onAppear {
             guard !didSendInitial else { return }
             didSendInitial = true
+            // With no request yet the examples show first, not the keyboard:
+            // most people start from one of them.
             if let request = JupiterPrompt.normalized(initialPrompt) {
                 prompt = request
                 configure()
             }
         }
+    }
+
+    /// The composer's words become the request being answered.
+    private func send() {
+        guard JupiterPrompt.canSubmit(draft) else { return }
+        prompt = draft
+        draft = ""
+        composerFocused = false
+        configure()
     }
 
     private func problem(_ message: String) -> some View {
@@ -162,94 +174,102 @@ struct AIConfigureView: View {
             .accessibilityIdentifier("jupiter.error")
     }
 
-    // MARK: Request
+    // MARK: Context
 
-    private var requestSection: some View {
-        VStack(alignment: .leading, spacing: SD.Space.md) {
-            VStack(alignment: .leading, spacing: SD.Space.xs) {
-                // Which device this is for, in its own words (sentence case: a
-                // name, not a section label).
-                HStack(alignment: .firstTextBaseline, spacing: SD.Space.xs) {
-                    OrynMark(height: 12, color: SD.Colors.signal)
-                        .accessibilityHidden(true)
-                    Text(device.name)
-                        .font(SD.Typography.caption.weight(.medium))
-                        .foregroundStyle(SD.Colors.textSecondary)
+    /// Which device this is for, as a quiet chip at the top of the page.
+    private var deviceContext: some View {
+        HStack(spacing: SD.Space.xs) {
+            Image(systemName: "video.fill")
+                .sdScaledFont(11, relativeTo: .caption, weight: .semibold)
+                .foregroundStyle(SD.Colors.textSecondary)
+                .accessibilityHidden(true)
+            Text(device.name)
+                .font(SD.Typography.caption.weight(.semibold))
+                .foregroundStyle(SD.Colors.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, SD.Space.sm)
+        .padding(.vertical, 6)
+        .background(Capsule().fill(SD.Colors.surfaceRaised))
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("For \(device.name)")
+    }
+
+    // MARK: Welcome
+
+    /// Before the first request: who Jupiter is and what it does, in two
+    /// sentences, then what it can really be asked (JupiterSuggestions, from
+    /// the policy grammar) and one request it refuses, labelled as such.
+    /// The input, in the page rather than pinned over it: under the heading
+    /// before the first question, at the end of the thread after it.
+    private var composer: some View {
+        DSComposer(text: $draft,
+                   placeholder: conversing ? "Ask something else" : "Describe what to watch for",
+                   busy: thinking, focus: $composerFocused) {
+            send()
+        }
+    }
+
+    private var welcome: some View {
+        VStack(alignment: .leading, spacing: SD.Space.xl) {
+            VStack(alignment: .leading, spacing: SD.Space.md) {
+                DSJupiterAvatar(size: 52)
+                VStack(alignment: .leading, spacing: SD.Space.xs) {
+                    Text("What should \(device.name) watch for?")
+                        .sdScaledFont(26, relativeTo: .title, weight: .semibold)
+                        .foregroundStyle(SD.Colors.textPrimary)
                         .fixedSize(horizontal: false, vertical: true)
-                }
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel("For \(device.name)")
-                Text(phase == .asking ? "What should it watch for?" : "Your request")
-                    .sdScaledFont(28, relativeTo: .title, weight: .semibold)
-                    .foregroundStyle(SD.Colors.textPrimary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityAddTraits(.isHeader)
-            }
-            .padding(.top, SD.Space.sm)
-
-            AskJupiterBar(
-                text: $prompt,
-                busy: thinking,
-                expands: true,
-                autoFocus: JupiterPrompt.normalized(initialPrompt) == nil
-            ) {
-                configure()
-            }
-
-            if phase != .asking {
-                JupiterPhaseStrip(phase: phase)
-                    .transition(.opacity)
-            }
-
-            if thinking {
-                // The request is in flight, and that is all this says: no
-                // streamed text, no typing performance.
-                HStack(spacing: SD.Space.xs) {
-                    ProgressView().controlSize(.small).tint(SD.Colors.textSecondary)
-                    Text("Jupiter is reading your request…")
+                        .accessibilityAddTraits(.isHeader)
+                    Text("Describe it in your own words. Jupiter turns it into a rule you can check and adjust — nothing changes until you turn it on and \(device.name) confirms it.")
                         .font(SD.Typography.callout)
                         .foregroundStyle(SD.Colors.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
-                    SDProgress(phase: thinkingProgress.phase == .done ? .idle : thinkingProgress.phase)
+                }
+            }
+            .padding(.top, SD.Space.sm)
+
+            composer
+
+            DSGroup("Try asking") {
+                ForEach(Array(JupiterSuggestions.supported.enumerated()), id: \.element.id) { index, suggestion in
+                    if index > 0 { DSRowDivider() }
+                    suggestionRow(suggestion)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: SD.Space.sm) {
+                HStack(alignment: .top, spacing: SD.Space.sm) {
+                    DSIconTile(symbol: "nosign", tone: .warning)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\u{201C}\(JupiterSuggestions.refused.text)\u{201D}")
+                            .font(SD.Typography.callout)
+                            .foregroundStyle(SD.Colors.textPrimary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(JupiterSuggestions.refused.kind)
+                            .font(SD.Typography.caption.weight(.semibold))
+                            .foregroundStyle(SD.Colors.warning)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("jupiter.thinking")
-                .transition(.opacity)
-            } else if proposal == nil {
-                suggestionList
+                Text("Jupiter refuses requests about who someone is, what they feel or intend, sounds, medical conditions or the experimental driver signals, and says why.")
+                    .font(SD.Typography.caption)
+                    .foregroundStyle(SD.Colors.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
+            .dsCard()
+            .accessibilityIdentifier("jupiter.refusedExample")
         }
     }
 
-    /// What Jupiter can be asked, from the policy grammar (JupiterSuggestions),
-    /// and one request it refuses, labelled as such.
-    private var suggestionList: some View {
-        VStack(alignment: .leading, spacing: SD.Space.sm) {
-            SDSectionHeader(title: "Jupiter can watch for")
-            VStack(spacing: 0) {
-                ForEach(JupiterSuggestions.supported) { suggestion in
-                    suggestionRow(suggestion, refused: false)
-                    OrynRowDivider(inset: 0)
-                }
-                suggestionRow(JupiterSuggestions.refused, refused: true)
-            }
-            Text("Jupiter turns your words into rules for this device. Nothing changes until you review and activate them, and the device confirms it. Requests about who someone is, what they feel or intend, sounds, medical conditions or the experimental driver signals are refused, with the reason.")
-                .font(SD.Typography.caption)
-                .foregroundStyle(SD.Colors.textTertiary)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, SD.Space.xs)
-        }
-        .padding(.top, SD.Space.sm)
-    }
-
-    private func suggestionRow(_ suggestion: JupiterSuggestions.Suggestion, refused: Bool) -> some View {
-        Button { prompt = suggestion.text } label: {
-            HStack(alignment: .firstTextBaseline, spacing: SD.Space.sm) {
-                Image(systemName: refused ? "nosign" : "arrow.turn.down.right")
-                    .sdScaledFont(11, relativeTo: .caption, weight: .medium)
-                    .foregroundStyle(refused ? SD.Colors.warning : SD.Colors.textTertiary)
-                    .frame(width: 14)
-                    .accessibilityHidden(true)
+    private func suggestionRow(_ suggestion: JupiterSuggestions.Suggestion) -> some View {
+        Button {
+            draft = suggestion.text
+            composerFocused = true
+        } label: {
+            HStack(alignment: .center, spacing: SD.Space.sm) {
+                DSIconTile(symbol: suggestion.symbol, tone: .accent)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(suggestion.text)
                         .font(SD.Typography.callout)
@@ -258,37 +278,133 @@ struct AIConfigureView: View {
                         .fixedSize(horizontal: false, vertical: true)
                     Text(suggestion.kind)
                         .font(SD.Typography.caption)
-                        .foregroundStyle(refused ? SD.Colors.warning : SD.Colors.textTertiary)
-                        .fixedSize(horizontal: false, vertical: true)
+                        .foregroundStyle(SD.Colors.textTertiary)
                 }
-                Spacer(minLength: 0)
+                Spacer(minLength: SD.Space.xs)
+                Image(systemName: "arrow.up.left")
+                    .sdScaledFont(12, relativeTo: .caption, weight: .semibold)
+                    .foregroundStyle(SD.Colors.textDisabled)
+                    .accessibilityHidden(true)
             }
+            .padding(.horizontal, SD.Space.md)
             .padding(.vertical, SD.Space.sm)
-            .frame(minHeight: 44)
+            .frame(minHeight: 56)
             .contentShape(Rectangle())
         }
-        .buttonStyle(SDPressStyle(scale: 0.99))
+        .buttonStyle(DSRowButtonStyle())
         .accessibilityElement(children: .combine)
-        .accessibilityHint("Fills in the request")
+        .accessibilityHint("Puts this request in the field, ready to send")
+    }
+
+    // MARK: Conversation
+
+    @ViewBuilder private var conversation: some View {
+        // The person's request, as they sent it.
+        DSBubble(role: .person) {
+            Text(prompt)
+                .font(SD.Typography.body)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("You asked: \(prompt)")
+        .accessibilityIdentifier("jupiter.request")
+        .id("jupiter.request")
+
+        // Where the request is, under it like a message's delivery status:
+        // the scroll to the request on send keeps it in view, not under the bar.
+        if phase != .asking {
+            JupiterPhaseStrip(phase: phase)
+                .dsCard(padding: SD.Space.sm + 2, radius: SD.Radius.md)
+                .transition(.opacity)
+        }
+
+        if thinking {
+            // The request is in flight, and that is all this says: no
+            // streamed text, no typing performance.
+            DSBubble(role: .jupiter) {
+                HStack(spacing: SD.Space.xs) {
+                    ProgressView().controlSize(.small).tint(SD.Colors.textSecondary)
+                    Text("Reading your request…")
+                        .font(SD.Typography.callout)
+                        .foregroundStyle(SD.Colors.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    SDProgress(phase: thinkingProgress.phase == .done ? .idle : thinkingProgress.phase)
+                }
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("jupiter.thinking")
+            .transition(.opacity)
+        }
+
+        if let errorMessage, !activationFailed {
+            DSBubble(role: .problem) {
+                VStack(alignment: .leading, spacing: SD.Space.xxs) {
+                    Text("That didn't work")
+                        .font(SD.Typography.label.weight(.semibold))
+                        .foregroundStyle(SD.Colors.danger)
+                    problem(errorMessage)
+                    Text("Nothing was changed. Try again, or ask in different words.")
+                        .font(SD.Typography.caption)
+                        .foregroundStyle(SD.Colors.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .transition(.opacity)
+        }
+        if let notice {
+            DSNotice(notice, symbol: "arrow.triangle.2.circlepath", tone: .warning)
+        }
+
+        if let proposal {
+            DSBubble(role: .jupiter) {
+                understoodSection(proposal)
+            }
+            .transition(.opacity)
+            if !proposal.rules.isEmpty {
+                VStack(alignment: .leading, spacing: SD.Space.sm) {
+                    attachmentHeader(proposal.rules.count == 1 ? "The rule" : "The rules")
+                    ForEach(Array(proposal.rules.enumerated()), id: \.offset) { index, _ in
+                        ruleEditor(index)
+                    }
+                }
+            }
+            if !proposal.unsupported.isEmpty {
+                limitationsSection(proposal.unsupported)
+            }
+            if !proposal.isEmpty && !applied {
+                previewCard(proposal)
+            }
+            activateSection(proposal)
+                .padding(.top, SD.Space.xs)
+        }
+    }
+
+    /// A heading over what Jupiter attached to its answer, indented to sit
+    /// under its message.
+    private func attachmentHeader(_ title: String) -> some View {
+        Text(title)
+            .font(SD.Typography.headline)
+            .foregroundStyle(SD.Colors.textPrimary)
+            .padding(.horizontal, SD.Space.xxs)
+            .accessibilityAddTraits(.isHeader)
     }
 
     // MARK: What was understood
 
-    /// Open text, not a box: what Jupiter understood is the thing to read.
+    /// Jupiter's answer: who produced it, what it understood, and that it is
+    /// a proposal from the person's words, never an observation.
     private func understoodSection(_ proposal: AIProposal) -> some View {
         let provenance = JupiterProvenance(
             source: proposal.source, model: proposal.jupiter?.model,
             interpretationScore: proposal.jupiter?.interpretation_confidence?.score
         )
         return VStack(alignment: .leading, spacing: SD.Space.sm) {
-            HStack(spacing: 6) {
-                OrynMark(height: 11, color: provenance.kind == .model ? SD.Colors.signal : SD.Colors.textTertiary)
-                    .accessibilityHidden(true)
-                SDEyebrow(provenance.heading)
-                    .accessibilityAddTraits(.isHeader)
-            }
+            Text(provenance.heading)
+                .font(SD.Typography.caption.weight(.semibold))
+                .foregroundStyle(provenance.kind == .model ? SD.Colors.signal : SD.Colors.textTertiary)
+                .accessibilityAddTraits(.isHeader)
             Text(proposal.explanation)
-                .font(SD.Typography.readout.weight(.regular))
+                .font(SD.Typography.body)
                 .foregroundStyle(SD.Colors.textPrimary)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("jupiter.explanation")
@@ -361,21 +477,26 @@ struct AIConfigureView: View {
 
     // MARK: Editable rule
 
-    /// A rule is a set of controls, so it keeps a surface (SDCard): the one
-    /// place on this screen a container means "you can change this".
+    /// A rule is a set of controls, so it keeps a card: the place on this
+    /// screen a container means "you can change this".
     @ViewBuilder
     private func ruleEditor(_ index: Int) -> some View {
         if let binding = ruleBinding(index) {
-            SDCard {
+            VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: SD.Space.sm) {
-                    Text(binding.wrappedValue.headline)
-                        .font(SD.Typography.headline)
-                        .foregroundStyle(SD.Colors.textPrimary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text(binding.wrappedValue.description)
-                        .font(SD.Typography.caption)
-                        .foregroundStyle(SD.Colors.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(alignment: .top, spacing: SD.Space.sm) {
+                        DSIconTile(symbol: "bell.badge.fill", tone: .accent, size: 36)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(binding.wrappedValue.headline)
+                                .font(SD.Typography.headline)
+                                .foregroundStyle(SD.Colors.textPrimary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Text(binding.wrappedValue.description)
+                                .font(SD.Typography.caption)
+                                .foregroundStyle(SD.Colors.textSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
 
                     if let caveat = binding.wrappedValue.caveat {
                         Label(caveat, systemImage: "info.circle")
@@ -388,28 +509,47 @@ struct AIConfigureView: View {
                         // (M8.4): "Draw the area" was said even when the area
                         // was already drawn.
                         if proposal?.policy(at: index)?.zone?.drawn == true {
-                            Label("Uses your area \u{201C}\(binding.wrappedValue.zone)\u{201D}",
-                                  systemImage: "checkmark.circle")
-                                .font(SD.Typography.caption)
-                                .foregroundStyle(SD.Colors.textSecondary)
-                                .fixedSize(horizontal: false, vertical: true)
+                            DSNotice("Uses your area \u{201C}\(binding.wrappedValue.zone)\u{201D}",
+                                     symbol: "checkmark.circle.fill", tone: .neutral)
                                 .accessibilityIdentifier("jupiter.zoneRequirement")
                         } else {
                             // Areas are drawn in the app (Detection areas), not on the device.
-                            Label("Draw the area named \u{201C}\(binding.wrappedValue.zone)\u{201D} in Detection areas to turn this on",
-                                  systemImage: "pencil.and.outline")
-                                .font(SD.Typography.caption)
-                                .foregroundStyle(SD.Colors.textSecondary)
-                                .fixedSize(horizontal: false, vertical: true)
+                            DSNotice("Draw the area named \u{201C}\(binding.wrappedValue.zone)\u{201D} in Detection areas to turn this on",
+                                     symbol: "pencil.and.outline", tone: .warning)
                                 .accessibilityIdentifier("jupiter.zoneRequirement")
                         }
                     }
                     if let explanation = proposal?.policy(at: index)?.explanation {
                         policyScope(explanation)
                     }
+                }
+                .padding(SD.Space.md)
 
-                    Divider().overlay(SD.Colors.border)
+                DSRowDivider(inset: 0)
 
+                // The knobs, one tap away: the defaults are what Jupiter
+                // understood, and most people never need to change them.
+                DisclosureGroup {
+                    ruleControls(binding)
+                        .padding(.top, SD.Space.sm)
+                } label: {
+                    Label("Sensitivity and timing", systemImage: "slider.horizontal.3")
+                        .font(SD.Typography.label)
+                        .foregroundStyle(SD.Colors.textPrimary)
+                }
+                .padding(.horizontal, SD.Space.md)
+                .padding(.vertical, SD.Space.sm)
+                .accessibilityIdentifier("jupiter.ruleControls")
+            }
+            .background(DSCardBackground(lift: 0.8))
+            // Settled once activated: what was sent is what the device runs.
+            .disabled(applied || activating)
+        }
+    }
+
+    /// Sensitivity, how to alert, and the two durations of one rule.
+    private func ruleControls(_ binding: Binding<AIRule>) -> some View {
+                VStack(alignment: .leading, spacing: SD.Space.sm) {
                     // Sensitivity is confidence + persistence together. Exposing
                     // two numeric thresholds would be honest and useless; nobody
                     // tunes a home camera by picking a float.
@@ -459,10 +599,6 @@ struct AIConfigureView: View {
                         .foregroundStyle(SD.Colors.textTertiary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-            }
-            // Settled once activated: what was sent is what the device runs.
-            .disabled(applied || activating)
-        }
     }
 
     /// What the rule watches and what it does not, in the backend's typed
@@ -536,9 +672,10 @@ struct AIConfigureView: View {
         VStack(alignment: .leading, spacing: SD.Space.sm) {
             // "Not yet possible" promised a later version for requests that are
             // refused by policy (identity, sound, intent): said as they are.
-            SDSectionHeader(title: items.allSatisfy { JupiterRefusal.isPolicy(code: $0.code) }
-                            ? "Won't be set up" : "Not possible yet")
+            attachmentHeader(items.allSatisfy { JupiterRefusal.isPolicy(code: $0.code) }
+                             ? "Won't be set up" : "Not possible yet")
                 .accessibilityIdentifier("jupiter.limitations")
+            VStack(alignment: .leading, spacing: SD.Space.sm) {
             ForEach(items) { item in
                 HStack(alignment: .firstTextBaseline, spacing: SD.Space.sm) {
                     Image(systemName: "nosign")
@@ -575,9 +712,11 @@ struct AIConfigureView: View {
                 }
                 .accessibilityElement(children: .combine)
                 if item.id != items.last?.id {
-                    OrynRowDivider(inset: 28)
+                    DSRowDivider(inset: 28)
                 }
             }
+            }
+            .dsCard()
         }
     }
 
@@ -683,11 +822,21 @@ struct AIConfigureView: View {
         .padding(SD.Space.md)
         .background(
             RoundedRectangle(cornerRadius: SD.Radius.lg, style: .continuous)
-                .fill(SD.Colors.surface)
+                .fill(appliedWash)
         )
         .transition(.opacity)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("jupiter.applied")
+    }
+
+    /// The status surface's wash, from what the device reported: green only
+    /// once it runs, red when it refused, neutral while it is on its way.
+    private var appliedWash: Color {
+        switch followUp {
+        case .confirmed?: SD.Colors.successMuted
+        case .refused?: SD.Colors.dangerMuted
+        case .waiting?, nil: SD.Colors.surfaceRaised
+        }
     }
 
     // MARK: What will and won't be monitored
@@ -728,10 +877,10 @@ struct AIConfigureView: View {
     /// Raised, because it is what Activate commits to.
     private func previewCard(_ proposal: AIProposal) -> some View {
         let preview = PolicyPreview(proposal: proposal, device: device)
-        return SDCard(raised: true) {
+        return VStack(alignment: .leading, spacing: SD.Space.sm) {
+            attachmentHeader("If you activate this")
+                .accessibilityIdentifier("jupiter.preview")
             VStack(alignment: .leading, spacing: SD.Space.md) {
-                SDSectionHeader(title: "If you activate this")
-                    .accessibilityIdentifier("jupiter.preview")
                 // Bone, not green: nothing is being watched until the device
                 // confirms it after Activate.
                 previewGroup("Will watch for", icon: "eye", color: SD.Colors.textPrimary, items: preview.will)
@@ -745,6 +894,7 @@ struct AIConfigureView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
+            .dsCard()
         }
     }
 

@@ -47,11 +47,13 @@ struct SetupCodeScannerSheet: View {
         if DataScannerViewController.isSupported, DataScannerViewController.isAvailable {
             VisionCodeScanner(onScan: deliver)
                 .ignoresSafeArea()
+                .overlay { viewfinder }
                 .accessibilityLabel("Camera viewfinder. Point it at the QR code on your SensorDyme's label.")
                 .accessibilityIdentifier("setup.scan.viewfinder")
         } else if AVCaptureDevice.default(for: .video) != nil {
             MetadataCodeScanner(onScan: deliver)
                 .ignoresSafeArea()
+                .overlay { viewfinder }
                 .accessibilityLabel("Camera viewfinder. Point it at the QR code on your SensorDyme's label.")
                 .accessibilityIdentifier("setup.scan.viewfinder")
         } else {
@@ -59,12 +61,44 @@ struct SetupCodeScannerSheet: View {
         }
     }
 
+    /// Where to hold the label: a rounded frame in the middle of the picture
+    /// and one line under it, on a plate so it reads over any background.
+    private var viewfinder: some View {
+        VStack(spacing: SD.Space.lg) {
+            RoundedRectangle(cornerRadius: SD.Radius.xl, style: .continuous)
+                .strokeBorder(SD.Colors.accent, lineWidth: 3)
+                .frame(width: 240, height: 240)
+            Text("Hold the QR code on the label inside the frame")
+                .font(SD.Typography.callout.weight(.medium))
+                .foregroundStyle(SD.Colors.textPrimary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, SD.Space.md)
+                .padding(.vertical, SD.Space.xs)
+                .background(Capsule().fill(SD.Colors.surface))
+        }
+        .padding(SD.Space.lg)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
     private func unavailable(_ text: String) -> some View {
-        Text(text)
-            .font(SD.Typography.callout)
-            .foregroundStyle(SD.Colors.textSecondary)
-            .padding()
-            .accessibilityIdentifier("setup.scan.unavailable")
+        VStack(spacing: SD.Space.md) {
+            DSHero(symbol: "qrcode.viewfinder", tone: .warning, title: "Can't scan here", detail: text,
+                   alignment: .center)
+            if access == .denied || access == .restricted {
+                Button {
+                    DSSystemSettings.openAppSettings()
+                } label: {
+                    Label("Open Settings", systemImage: "gear")
+                }
+                .buttonStyle(SDButtonStyle(kind: .secondary, fullWidth: false))
+            }
+        }
+        .padding(SD.Space.xl)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(SD.Colors.background.ignoresSafeArea())
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("setup.scan.unavailable")
     }
 
     private func deliver(_ text: String) {
