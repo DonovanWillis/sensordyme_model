@@ -229,16 +229,16 @@ struct DeviceDetailView: View {
                 .padding(.horizontal, SD.Space.md)
                 .padding(.top, SD.Space.xs)
                 .padding(.bottom, SD.Space.xs)
-                // Content fades out before it meets the dock and the tab bar,
-                // rather than showing half-lines between two floating surfaces.
+                // Opaque from the dock's top edge down, with a 6 pt fade
+                // above it: text never shows through the translucent bar or
+                // between it and the tab bar, and nothing in the readable page
+                // above the dock is dimmed (both failed the accessibility audit).
                 .background(alignment: .bottom) {
                     LinearGradient(stops: [.init(color: SD.Colors.background.opacity(0), location: 0),
-                                           .init(color: SD.Colors.background.opacity(0.92), location: 0.45),
+                                           .init(color: SD.Colors.background, location: 0.1),
                                            .init(color: SD.Colors.background, location: 1)],
                                    startPoint: .top, endPoint: .bottom)
-                        // Starts just above the dock, so it never dims the
-                        // device keys sitting over it on first open.
-                        .padding(.top, -SD.Space.xs)
+                        .padding(.top, SD.Space.xs - 6)
                         .ignoresSafeArea(edges: .bottom)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
