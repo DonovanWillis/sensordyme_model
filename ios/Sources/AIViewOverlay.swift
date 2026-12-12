@@ -37,7 +37,7 @@ struct AIOverlayCanvas: View {
                 plate.origin.x = min(max(0, plate.origin.x), max(0, size.width - plate.width))
                 plate.origin.y = min(max(0, plate.origin.y), max(0, size.height - plate.height))
                 context.fill(Path(roundedRect: plate, cornerRadius: 4, style: .continuous),
-                             with: .color(.black.opacity(0.66)))
+                             with: .color(SD.Colors.plateStrong))
                 context.draw(resolved, in: plate.insetBy(dx: 5, dy: 2))
             }
 
@@ -45,10 +45,10 @@ struct AIOverlayCanvas: View {
             if let region = overlay.driverRegion {
                 let r = rect(region.box).insetBy(dx: 1, dy: 1)
                 context.stroke(Path(roundedRect: r, cornerRadius: 12, style: .continuous),
-                               with: .color(.white.opacity(0.38)),
+                               with: .color(SD.Colors.textPrimary.opacity(0.38)),
                                style: StrokeStyle(lineWidth: 1, dash: [6, 5]))
                 // Top-right, inside: clear of the chips along the left and bottom.
-                tag("Driver seat", at: CGPoint(x: r.maxX - 6, y: r.minY + 4), color: .white.opacity(0.8),
+                tag("Driver seat", at: CGPoint(x: r.maxX - 6, y: r.minY + 4), color: SD.Colors.textPrimary.opacity(0.8),
                     above: false, trailing: true)
             }
 
@@ -157,7 +157,9 @@ private struct FootagePlate: ViewModifier {
             .padding(.horizontal, 9)
             .padding(.vertical, 5)
             .background(Capsule().fill(SD.Colors.plateStrong))
-            .overlay(Capsule().strokeBorder((tint ?? .white).opacity(tint == nil ? 0.08 : 0.55), lineWidth: 1))
+            .overlay(Capsule().strokeBorder(tint.map { $0.opacity(0.55) } ?? SD.Colors.plateEdge, lineWidth: 1))
+            // Always over footage: the tokens' dark values in both themes.
+            .environment(\.colorScheme, .dark)
     }
 }
 
@@ -222,9 +224,10 @@ struct AIViewToggle: View {
             .padding(.horizontal, 11)
             .frame(minHeight: 32)
             .background(Capsule().fill(isOn ? SD.Colors.accent : SD.Colors.plateStrong))
-            .overlay(Capsule().strokeBorder(Color.white.opacity(isOn ? 0 : 0.12), lineWidth: 1))
+            .overlay(Capsule().strokeBorder(isOn ? Color.clear : SD.Colors.plateEdge, lineWidth: 1))
             .frame(minHeight: 44)
             .contentShape(Rectangle())
+            .environment(\.colorScheme, .dark)
         }
         .buttonStyle(SDPressStyle(scale: 0.95))
         .sensoryFeedback(.selection, trigger: isOn)
@@ -447,6 +450,7 @@ struct DriverMonitoringPanel: View {
     /// device sent the key (sd-overlay/1 `last_event.event_key`).
     var historyNotes: [String: String] = [:]
     var onDark = false
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     private static let relative: RelativeDateTimeFormatter = {
         let f = RelativeDateTimeFormatter()
@@ -456,10 +460,15 @@ struct DriverMonitoringPanel: View {
 
     var body: some View {
         let panel = model.summary.panel
+        // Stacked at accessibility sizes: side by side, the label broke
+        // mid-word ("DIS-TRACTED") beside the state.
+        let header = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: SD.Space.xxs))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: SD.Space.xs))
         VStack(alignment: .leading, spacing: SD.Space.sm) {
-            HStack(alignment: .firstTextBaseline, spacing: SD.Space.xs) {
+            header {
                 SDEyebrow("Distracted driving")
-                Spacer(minLength: SD.Space.xs)
+                if !typeSize.isAccessibilitySize { Spacer(minLength: SD.Space.xs) }
                 HStack(spacing: 5) {
                     Image(systemName: monitoring.symbol)
                         .foregroundStyle(monitoring.kind.tint)
@@ -489,7 +498,7 @@ struct DriverMonitoringPanel: View {
         .padding(SD.Space.md)
         .background(
             RoundedRectangle(cornerRadius: SD.Radius.camera, style: .continuous)
-                .fill(onDark ? Color.white.opacity(0.06) : SD.Colors.surface)
+                .fill(onDark ? SD.Colors.surfaceRaised : SD.Colors.surface)
         )
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("driver.panel")
@@ -537,7 +546,7 @@ struct DriverMonitoringPanel: View {
             eventRow(title: why.title, words: why.because, when: why.ageText,
                      history: why.eventKey.flatMap { historyNotes[$0] })
         } else if let event = lastEvent {
-            eventRow(title: event.title, words: event.signals.flatMap { $0.isEmpty ? nil : $0 },
+            eventRow(title: event.title, words: event.signals.flatMap { $0.isEmpty ? nil : SignalWords.plain($0) },
                      when: event.date.map { Self.relative.localizedString(for: $0, relativeTo: .now) },
                      history: event.eventKey.flatMap { historyNotes[$0] })
         }
