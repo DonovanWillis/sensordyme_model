@@ -90,10 +90,7 @@ struct LocalDeviceCard: View {
         }
         .padding(SD.Space.md)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: SD.Radius.lg, style: .continuous).fill(SD.Colors.surface))
-        .overlay(RoundedRectangle(cornerRadius: SD.Radius.lg, style: .continuous)
-            .strokeBorder(SD.Colors.border.opacity(0.7), lineWidth: 0.5))
-        .sdElevation()
+        .homeCardSurface()
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(device.name), \(TrustedDevices.label(presence)), \(TrustedDevices.detail(presence, now: now))")
@@ -388,7 +385,7 @@ struct LocalDeviceView: View {
     }
 
     private var monitoring: some View {
-        SDCard {
+        HomeCard {
             monitoringContent
         }
     }
@@ -542,7 +539,7 @@ struct LocalDeviceView: View {
     private var history: some View {
         VStack(alignment: .leading, spacing: SD.Space.sm) {
             HomeSectionHeader(title: "On this camera")
-            SDCard {
+            HomeCard {
                 VStack(alignment: .leading, spacing: SD.Space.sm) {
                     if let eventsProblem {
                         Text(eventsProblem)

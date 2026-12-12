@@ -223,7 +223,7 @@ struct PresetDetailView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
                 .padding(.leading, SD.Space.xxs)
-            SDCard {
+            HomeCard {
                 VStack(alignment: .leading, spacing: SD.Space.sm) {
                     content()
                 }

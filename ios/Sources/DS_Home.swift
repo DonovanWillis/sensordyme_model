@@ -8,6 +8,36 @@ import SwiftUI
 // (Theme.swift), so they follow the light and dark themes, Increase Contrast
 // and Dynamic Type with the rest of the app.
 
+/// The white card the home screens are built from: `SDCard`'s look (surface,
+/// hairline, soft lift), with the shadow cast by the card's shape alone.
+/// `.shadow` on a whole view shadows every layer in it, so on `SDCard` each
+/// line of text carried its own soft halo on the white, which the contrast
+/// audit measured as failing (and which read as blurred type).
+struct HomeCard<Content: View>: View {
+    var padding: CGFloat = SD.Space.md
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        content
+            .padding(padding)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .homeCardSurface()
+    }
+}
+
+extension View {
+    /// The card's surface behind this view: white, hairline, the shadow on
+    /// the shape only (see `HomeCard`).
+    func homeCardSurface(radius: CGFloat = SD.Radius.lg, lift: CGFloat = 1) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        return background {
+            shape.fill(SD.Colors.surface)
+                .sdElevation(lift)
+        }
+        .overlay(shape.strokeBorder(SD.Colors.border.opacity(0.7), lineWidth: 0.5))
+    }
+}
+
 /// A section's title on open space, in sentence case (Apple Home's register
 /// rather than a mono eyebrow), with an optional trailing action in the accent.
 struct HomeSectionHeader: View {
@@ -110,15 +140,7 @@ struct HomeActionTile: View {
         .padding(.vertical, SD.Space.sm)
         .padding(.horizontal, SD.Space.xxs)
         .frame(maxWidth: .infinity, minHeight: 88)
-        .background(
-            RoundedRectangle(cornerRadius: SD.Radius.lg, style: .continuous)
-                .fill(SD.Colors.surface)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: SD.Radius.lg, style: .continuous)
-                .strokeBorder(SD.Colors.border.opacity(0.7), lineWidth: 0.5)
-        )
-        .sdElevation(0.6)
+        .homeCardSurface(lift: 0.6)
         .contentShape(RoundedRectangle(cornerRadius: SD.Radius.lg, style: .continuous))
     }
 }
@@ -184,7 +206,7 @@ struct HomeRowsCard<Content: View>: View {
     @ViewBuilder var content: Content
 
     var body: some View {
-        SDCard(padding: 0) {
+        HomeCard(padding: 0) {
             VStack(alignment: .leading, spacing: 0) {
                 content
             }
@@ -253,7 +275,7 @@ struct HomeWelcomeCard: View {
     var onBluetooth: () -> Void
 
     var body: some View {
-        SDCard(padding: SD.Space.lg) {
+        HomeCard(padding: SD.Space.lg) {
             VStack(spacing: SD.Space.md) {
                 HomeGlyph(symbol: "video.badge.plus", size: 64)
                     .padding(.top, SD.Space.xs)

@@ -118,13 +118,14 @@ struct ZoneEditorView: View {
             if let aspect, aspect.isFinite, aspect > 0 { feedAspect = aspect }
         }
         .clipShape(RoundedRectangle(cornerRadius: SD.Radius.camera, style: .continuous))
-        .sdElevation(0.8)
+        .background(RoundedRectangle(cornerRadius: SD.Radius.camera, style: .continuous)
+            .fill(SD.Colors.canvas).sdElevation(0.8))
     }
 
     // MARK: Drawing
 
     private var draftControls: some View {
-        SDCard {
+        HomeCard {
             VStack(alignment: .leading, spacing: SD.Space.sm) {
                 Text(draft.count < 3
                      ? "Tap the picture to outline the area — at least three corners."
@@ -183,9 +184,9 @@ struct ZoneEditorView: View {
 
     @ViewBuilder private var zoneList: some View {
         if loading {
-            SDCard { SDLoadingState(message: "Loading areas…") }
+            HomeCard { SDLoadingState(message: "Loading areas…") }
         } else if loadFailed {
-            SDCard {
+            HomeCard {
                 SDErrorState(
                     title: "Couldn't load this camera's areas",
                     message: (errorMessage ?? "The server didn't answer.")
@@ -194,7 +195,7 @@ struct ZoneEditorView: View {
                 )
             }
         } else if zones.isEmpty {
-            SDCard(padding: SD.Space.lg) {
+            HomeCard(padding: SD.Space.lg) {
                 VStack(spacing: SD.Space.md) {
                     HomeGlyph(symbol: "square.dashed", size: 56)
                     VStack(spacing: SD.Space.xs) {

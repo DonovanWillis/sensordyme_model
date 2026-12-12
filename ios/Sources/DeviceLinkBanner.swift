@@ -109,15 +109,7 @@ struct DeviceLinkBanner: View {
                 Spacer(minLength: 0)
             }
         .padding(SD.Space.md)
-        .background(
-            RoundedRectangle(cornerRadius: SD.Radius.lg, style: .continuous)
-                .fill(SD.Colors.surface)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: SD.Radius.lg, style: .continuous)
-                .strokeBorder(SD.Colors.border.opacity(0.7), lineWidth: 0.5)
-        )
-        .sdElevation()
+        .homeCardSurface()
         .accessibilityElement(children: .contain)
     }
 }

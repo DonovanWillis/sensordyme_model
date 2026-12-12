@@ -27,7 +27,7 @@ struct CustomRulesCard: View {
         // The section's title on open space, its rules on one white card.
         VStack(alignment: .leading, spacing: SD.Space.sm) {
             HomeSectionHeader(title: "Custom rules", actionTitle: "Ask Jupiter", action: onAskJupiter)
-            SDCard {
+            HomeCard {
                 VStack(alignment: .leading, spacing: SD.Space.sm) {
                     content
                     if let toggleError {

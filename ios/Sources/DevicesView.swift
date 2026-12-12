@@ -319,9 +319,8 @@ struct DevicesView: View {
                 .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 .foregroundStyle(SD.Colors.accent)
                 .frame(width: 38, height: 38)
-                .background(Circle().fill(SD.Colors.surface))
+                .background(Circle().fill(SD.Colors.surface).sdElevation(0.5))
                 .overlay(Circle().strokeBorder(SD.Colors.border.opacity(0.7), lineWidth: 0.5))
-                .sdElevation(0.5)
                 // The circle stays 38 pt as designed; the target is the 44 pt minimum.
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
@@ -376,7 +375,7 @@ struct DevicesView: View {
     /// is alarming when you do.
     @ViewBuilder private var emptyOrLoading: some View {
         if !hasLoaded && errorMessage == nil {
-            SDCard {
+            HomeCard {
                 SDLoadingState(message: "Looking for your devices…")
             }
         } else if errorMessage == nil {
@@ -385,7 +384,7 @@ struct DevicesView: View {
             // The first fetch failed: the banner above says why and retries.
             // Without this the page under it was blank, which reads as "no
             // devices" rather than "not loaded yet".
-            SDCard {
+            HomeCard {
                 SDEmptyState(
                     icon: "icloud.slash",
                     title: "Your devices aren't loaded",
@@ -518,7 +517,7 @@ struct DeviceCard: View {
     private static let tileRadius = SD.Radius.lg - SD.Space.xxs
 
     var body: some View {
-        SDCard(padding: SD.Space.xxs) {
+        HomeCard(padding: SD.Space.xxs) {
             VStack(alignment: .leading, spacing: 0) {
                 Group {
                     if let zoomNS {

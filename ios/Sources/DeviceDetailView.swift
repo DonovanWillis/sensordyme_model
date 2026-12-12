@@ -157,7 +157,9 @@ struct DeviceDetailView: View {
                 CameraViewport(device: device, instrument: instrument, session: feedSession,
                                aiView: $aiView) { openCamera() }
                     .sdZoomSource(.camera, in: zoomNS, cornerRadius: SD.Radius.camera, enabled: zoomEnabled)
-                    .sdElevation(0.8)
+                    // The lift is the frame's shape alone, never the chips' text.
+                    .background(RoundedRectangle(cornerRadius: SD.Radius.camera, style: .continuous)
+                        .fill(SD.Colors.canvas).sdElevation(0.8))
                     .padding(.top, SD.Space.md)
 
                 // Is it protecting, what it is watching for, and Stop/Resume.
@@ -769,15 +771,7 @@ struct DeviceDetailView: View {
         }
         .padding(SD.Space.md)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: SD.Radius.lg, style: .continuous)
-                .fill(SD.Colors.surface)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: SD.Radius.lg, style: .continuous)
-                .strokeBorder(SD.Colors.border.opacity(0.7), lineWidth: 0.5)
-        )
-        .sdElevation()
+        .homeCardSurface()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("detail.activeCard")
     }
@@ -907,7 +901,7 @@ struct DeviceDetailView: View {
     }
 
     private var healthSection: some View {
-        SDCard(padding: 0) {
+        HomeCard(padding: 0) {
             VStack(alignment: .leading, spacing: 0) {
                 Button {
                     withAnimation(SD.Motion.resolved(SD.Motion.spatial, reduceMotion: reduceMotion)) {
@@ -1045,7 +1039,7 @@ struct DeviceDetailView: View {
     /// the device has not sent says so. (No firmware version: the account
     /// server does not report one.)
     private var aboutDevice: some View {
-        SDCard {
+        HomeCard {
             VStack(alignment: .leading, spacing: SD.Space.sm) {
                 // Stacked at accessibility sizes, where three columns broke
                 // the name and "Rename" mid-word.
@@ -1287,7 +1281,7 @@ struct DeviceDetailView: View {
                               actionTitle: events.isEmpty ? nil : "See all",
                               action: { alertOpenProblem = nil; showHistory = true })
             if recent.isEmpty {
-                SDCard {
+                HomeCard {
                     if hasLoaded {
                         HStack(alignment: .center, spacing: SD.Space.sm) {
                             HomeGlyph(symbol: "checkmark", tint: SD.Colors.success, wash: SD.Colors.successMuted,
@@ -1309,7 +1303,7 @@ struct DeviceDetailView: View {
                     }
                 }
             } else {
-                SDCard(padding: SD.Space.md) {
+                HomeCard(padding: SD.Space.md) {
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(Array(recent.enumerated()), id: \.element.id) { index, event in
                             TimelineRow(event: event, isLast: index == recent.count - 1,
@@ -1440,15 +1434,7 @@ struct DeviceDetailView: View {
                     }
                 }
                 .padding(SD.Space.md)
-                .background(
-                    RoundedRectangle(cornerRadius: SD.Radius.lg, style: .continuous)
-                        .fill(SD.Colors.surface)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: SD.Radius.lg, style: .continuous)
-                        .strokeBorder(SD.Colors.border.opacity(0.7), lineWidth: 0.5)
-                )
-                .sdElevation()
+                .homeCardSurface()
             }
 
             // The device refused the latest rules (all or nothing) and kept
@@ -1524,7 +1510,7 @@ struct DeviceDetailView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
                     .padding(.leading, SD.Space.xxs)
-                SDCard {
+                HomeCard {
                     VStack(alignment: .leading, spacing: SD.Space.sm) {
                         ForEach(report.nodes.filter { $0.isRunning || $0.state == "failed" }) { node in
                             nodeRow(node)

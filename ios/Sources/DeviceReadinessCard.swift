@@ -20,7 +20,7 @@ struct DeviceReadinessCard: View {
     @State private var loading = true
 
     var body: some View {
-        SDCard {
+        HomeCard {
             VStack(alignment: .leading, spacing: SD.Space.sm) {
                 HStack(spacing: SD.Space.sm) {
                     HomeGlyph(symbol: "video", tint: SD.Colors.textPrimary, wash: SD.Colors.surfaceRaised,
