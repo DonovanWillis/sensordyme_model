@@ -91,7 +91,7 @@ struct DeviceLinkBanner: View {
                             .foregroundStyle(SD.Colors.textPrimary)
                         if let detail {
                             Text(detail)
-                                .font(SD.Typography.caption)
+                                .font(.subheadline)
                                 .foregroundStyle(SD.Colors.textSecondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
@@ -99,7 +99,7 @@ struct DeviceLinkBanner: View {
                     .accessibilityElement(children: .combine)
                     if let action {
                         Button(action) { Task { await link.resolve(force: true) } }
-                            .font(SD.Typography.caption.weight(.semibold))
+                            .font(SD.Typography.label.weight(.semibold))
                             .foregroundStyle(SD.Colors.accent)
                             // 44 pt hit area (M8 audit 21); the drawn text is unchanged.
                             .frame(minHeight: 44, alignment: .leading)

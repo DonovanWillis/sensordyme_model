@@ -57,7 +57,7 @@ struct HomeSectionHeader: View {
                     .accessibilityAddTraits(.isHeader)
                 if let subtitle {
                     Text(subtitle)
-                        .font(SD.Typography.caption)
+                        .font(.subheadline)
                         .foregroundStyle(SD.Colors.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }

@@ -261,16 +261,13 @@ struct DevicesView: View {
                 HomeGlyph(symbol: "plus", size: 32)
                 Text("Add a device")
                     .font(SD.Typography.body.weight(.medium))
-                    .foregroundStyle(SD.Colors.accent)
+                    .foregroundStyle(SD.Colors.textPrimary)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, SD.Space.md)
             .frame(minHeight: 60)
-            .background(
-                RoundedRectangle(cornerRadius: SD.Radius.lg, style: .continuous)
-                    .strokeBorder(SD.Colors.borderStrong, style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
-            )
+            .homeCardSurface(lift: 0.5)
             .contentShape(RoundedRectangle(cornerRadius: SD.Radius.lg, style: .continuous))
         }
         .buttonStyle(SDPressStyle(scale: 0.985))
