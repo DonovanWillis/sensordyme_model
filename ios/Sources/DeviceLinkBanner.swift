@@ -81,10 +81,7 @@ struct DeviceLinkBanner: View {
     private func row(icon: String, tint: Color, title: String,
                      detail: String?, action: String?) -> some View {
         HStack(alignment: .top, spacing: SD.Space.sm) {
-                Image(systemName: icon)
-                    .font(SD.Typography.callout)
-                    .foregroundStyle(tint)
-                    .accessibilityHidden(true)
+                HomeGlyph(symbol: icon, tint: tint, wash: SD.Colors.warningMuted, size: 36)
                 VStack(alignment: .leading, spacing: SD.Space.xxs) {
                     // The words as one element; the action stays its own button
                     // (combining the whole card made the button unpressable).
@@ -94,7 +91,7 @@ struct DeviceLinkBanner: View {
                             .foregroundStyle(SD.Colors.textPrimary)
                         if let detail {
                             Text(detail)
-                                .font(SD.Typography.caption)
+                                .font(.subheadline)
                                 .foregroundStyle(SD.Colors.textSecondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
@@ -102,7 +99,7 @@ struct DeviceLinkBanner: View {
                     .accessibilityElement(children: .combine)
                     if let action {
                         Button(action) { Task { await link.resolve(force: true) } }
-                            .font(SD.Typography.caption.weight(.semibold))
+                            .font(SD.Typography.label.weight(.semibold))
                             .foregroundStyle(SD.Colors.accent)
                             // 44 pt hit area (M8 audit 21); the drawn text is unchanged.
                             .frame(minHeight: 44, alignment: .leading)
@@ -111,12 +108,8 @@ struct DeviceLinkBanner: View {
                 }
                 Spacer(minLength: 0)
             }
-        .padding(.vertical, SD.Space.sm)
-        .padding(.horizontal, SD.Space.sm + 2)
-        .background(
-            RoundedRectangle(cornerRadius: SD.Radius.lg, style: .continuous)
-                .fill(SD.Colors.surface)
-        )
+        .padding(SD.Space.md)
+        .homeCardSurface()
         .accessibilityElement(children: .contain)
     }
 }

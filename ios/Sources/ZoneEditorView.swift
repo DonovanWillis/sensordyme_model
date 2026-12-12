@@ -117,13 +117,15 @@ struct ZoneEditorView: View {
         .onPreferenceChange(FeedAspectRatioKey.self) { aspect in
             if let aspect, aspect.isFinite, aspect > 0 { feedAspect = aspect }
         }
-        .clipShape(RoundedRectangle(cornerRadius: SD.Radius.lg, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: SD.Radius.camera, style: .continuous))
+        .background(RoundedRectangle(cornerRadius: SD.Radius.camera, style: .continuous)
+            .fill(SD.Colors.canvas).sdElevation(0.8))
     }
 
     // MARK: Drawing
 
     private var draftControls: some View {
-        SDCard {
+        HomeCard {
             VStack(alignment: .leading, spacing: SD.Space.sm) {
                 Text(draft.count < 3
                      ? "Tap the picture to outline the area — at least three corners."
@@ -132,10 +134,8 @@ struct ZoneEditorView: View {
                     .foregroundStyle(SD.Colors.textSecondary)
 
                 TextField("Name it (e.g. kitchen, pool)", text: $draftName)
-                    .font(SD.Typography.body)
                     .textInputAutocapitalization(.never)
-                    .padding(SD.Space.xs)
-                    .background(RoundedRectangle(cornerRadius: SD.Radius.sm).fill(SD.Colors.surfaceRaised))
+                    .sdFieldSurface()
 
                 Picker("Kind", selection: $draftKind) {
                     Text("Keep out").tag("restricted")
@@ -184,40 +184,51 @@ struct ZoneEditorView: View {
 
     @ViewBuilder private var zoneList: some View {
         if loading {
-            SDLoadingState(message: "Loading areas…")
+            HomeCard { SDLoadingState(message: "Loading areas…") }
         } else if loadFailed {
-            SDErrorState(
-                title: "Couldn't load this camera's areas",
-                message: (errorMessage ?? "The server didn't answer.")
-                    + " Areas can't be changed until they load, so the ones already saved aren't overwritten.",
-                retry: { await load() }
-            )
+            HomeCard {
+                SDErrorState(
+                    title: "Couldn't load this camera's areas",
+                    message: (errorMessage ?? "The server didn't answer.")
+                        + " Areas can't be changed until they load, so the ones already saved aren't overwritten.",
+                    retry: { await load() }
+                )
+            }
         } else if zones.isEmpty {
-            SDEmptyState(
-                icon: "square.dashed",
-                title: "No areas yet",
-                message: "Rules about places need an area to point at. Draw one and name it, then say things like \"alert me if someone enters the kitchen\".",
-                actionTitle: "Draw an area",
-                action: { startDrawing() }
-            )
+            HomeCard(padding: SD.Space.lg) {
+                VStack(spacing: SD.Space.md) {
+                    HomeGlyph(symbol: "square.dashed", size: 56)
+                    VStack(spacing: SD.Space.xs) {
+                        Text("No areas yet")
+                            .font(SD.Typography.headline)
+                            .foregroundStyle(SD.Colors.textPrimary)
+                            .accessibilityAddTraits(.isHeader)
+                        Text("Rules about places need an area to point at. Draw one and name it, then say things like \"alert me if someone enters the kitchen\".")
+                            .font(SD.Typography.callout)
+                            .foregroundStyle(SD.Colors.textSecondary)
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("state.empty")
+                    Button { startDrawing() } label: {
+                        Label("Draw an area", systemImage: "pencil.and.outline")
+                    }
+                    .buttonStyle(SDButtonStyle(kind: .primary))
+                }
+                .frame(maxWidth: .infinity)
+            }
         } else {
-            SDCard {
-                VStack(alignment: .leading, spacing: SD.Space.sm) {
-                    SDSectionHeader(title: zones.count == 1 ? "1 area" : "\(zones.count) areas")
+            VStack(alignment: .leading, spacing: SD.Space.xs) {
+                Text(zones.count == 1 ? "1 area" : "\(zones.count) areas")
+                    .font(SD.Typography.headline)
+                    .foregroundStyle(SD.Colors.textPrimary)
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.leading, SD.Space.xxs)
+                HomeRowsCard {
                     ForEach(zones) { zone in
-                        HStack(spacing: SD.Space.sm) {
-                            RoundedRectangle(cornerRadius: 3)
-                                .fill(colour(for: zone.kind))
-                                .frame(width: 4, height: 30)
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(zone.name)
-                                    .font(SD.Typography.body)
-                                    .foregroundStyle(SD.Colors.textPrimary)
-                                Text(zone.meaning)
-                                    .font(SD.Typography.caption)
-                                    .foregroundStyle(SD.Colors.textSecondary)
-                            }
-                            Spacer()
+                        HomeRow(icon: icon(for: zone.kind), tint: colour(for: zone.kind),
+                                wash: wash(for: zone.kind), title: zone.name, detail: zone.meaning) {
                             Button(role: .destructive) {
                                 remove(zone)
                             } label: {
@@ -227,14 +238,31 @@ struct ZoneEditorView: View {
                             }
                             .buttonStyle(.plain)
                             .foregroundStyle(SD.Colors.danger)
+                            .disabled(saving)
                             .accessibilityLabel("Remove \(zone.name)")
                         }
                         if zone.id != zones.last?.id {
-                            Divider().overlay(SD.Colors.border)
+                            OrynRowDivider(inset: 32 + SD.Space.sm)
                         }
                     }
                 }
             }
+        }
+    }
+
+    private func icon(for kind: String) -> String {
+        switch kind {
+        case "safe": "checkmark.square"
+        case "boundary": "line.diagonal"
+        default: "nosign"
+        }
+    }
+
+    private func wash(for kind: String) -> Color {
+        switch kind {
+        case "safe": SD.Colors.successMuted
+        case "boundary": SD.Colors.accentMuted
+        default: SD.Colors.dangerMuted
         }
     }
 

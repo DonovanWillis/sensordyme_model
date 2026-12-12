@@ -90,6 +90,8 @@ struct DeviceDetailView: View {
     @State private var dockModel = JupiterDockModel()
     @State private var showHistory = false
     @State private var showReport = false
+    /// The Connection doctor (Settings → Server), one tap from the device.
+    @State private var showDoctor = false
     @State private var renameError: String?
 
     // Preset library (PresetLibrary.swift). The catalog is the server's when it
@@ -147,19 +149,29 @@ struct DeviceDetailView: View {
             VStack(alignment: .leading, spacing: 0) {
                 banners
 
-                // The camera is the centrepiece and always comes first.
+                // Which device, and whether it is there: the first thing read.
+                identityHeader
+                    .padding(.top, SD.Space.xs)
+
+                // The camera is the centrepiece: the largest thing on the page.
                 CameraViewport(device: device, instrument: instrument, session: feedSession,
                                aiView: $aiView) { openCamera() }
                     .sdZoomSource(.camera, in: zoomNS, cornerRadius: SD.Radius.camera, enabled: zoomEnabled)
-                    .padding(.top, SD.Space.xs)
+                    // The lift is the frame's shape alone, never the chips' text.
+                    .background(RoundedRectangle(cornerRadius: SD.Radius.camera, style: .continuous)
+                        .fill(SD.Colors.canvas).sdElevation(0.8))
+                    .padding(.top, SD.Space.md)
 
-                // What is monitoring now, and the controls that change it.
+                // Is it protecting, what it is watching for, and Stop/Resume.
                 instrumentPanel
-                    .padding(.top, SD.Space.lg)
+                    .padding(.top, SD.Space.md)
 
-                // One tap switches mode; Advanced holds each mode's settings.
-                modeLibrary
-                    .id("modes")
+                // Where you go from a device: what it saw, where, the report.
+                actionKeys
+                    .padding(.top, SD.Space.md)
+
+                recentActivity
+                    .id("activity")
                     .padding(.top, SD.Space.xl)
 
                 // M13: what driver monitoring is doing, from the live analysis
@@ -167,14 +179,12 @@ struct DeviceDetailView: View {
                 if showsDriverPanel {
                     DriverMonitoringPanel(model: feedSession.reader.overlayModel, monitoring: instrument,
                                           hasLiveFeed: hasLiveFeed, lastEvent: lastDriverEvent)
-                        .padding(.top, SD.Space.lg)
+                        .padding(.top, SD.Space.md)
                 }
 
-                actionKeys
-                    .padding(.top, SD.Space.lg)
-
-                recentActivity
-                    .id("activity")
+                // One tap switches mode; the slider key holds each mode's settings.
+                modeLibrary
+                    .id("modes")
                     .padding(.top, SD.Space.xl)
 
                 CustomRulesCard(
@@ -183,9 +193,9 @@ struct DeviceDetailView: View {
                     onAskJupiter: { jupiterSheet = JupiterSheet(prompt: "") })
                     .padding(.top, SD.Space.xl)
 
-                // Last on purpose: detail for someone who went looking for it,
-                // not something competing with the picture.
-                healthSection
+                // Last on purpose: the device itself, its connection, and the
+                // health detail for someone who went looking for it.
+                deviceSection
                     .id("health")
                     .padding(.top, SD.Space.xl)
             }
@@ -241,6 +251,9 @@ struct DeviceDetailView: View {
         }
         .navigationDestination(isPresented: $showReport) {
             ReportsView(device: device)
+        }
+        .navigationDestination(isPresented: $showDoctor) {
+            DiagnosticsView()
         }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -581,45 +594,84 @@ struct DeviceDetailView: View {
     /// The status word and its symbol: one element whose label is the word
     /// (what VoiceOver and the journeys read) and whose value is the device's
     /// sentence.
-    private func readout(_ state: InstrumentState, wraps: Bool) -> some View {
-        HStack(spacing: SD.Space.xs) {
+    private func readout(_ state: InstrumentState) -> some View {
+        // The glyph above the words at accessibility sizes, so the word keeps
+        // the card's full width.
+        (typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: SD.Space.sm))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: SD.Space.sm))) {
             Image(systemName: state.symbol)
-                .sdScaledFont(19, relativeTo: .title3, weight: .medium)
+                .sdScaledFont(22, relativeTo: .title3, weight: .semibold)
                 .foregroundStyle(readoutTint(state.kind))
                 .contentTransition(.symbolEffect(.replace))
                 .symbolEffect(.bounce, value: readyAck)
-            Text(state.word)
-                .font(SD.Typography.readout)
-                .foregroundStyle(SD.Colors.textPrimary)
-                .contentTransition(.opacity)
-                .fixedSize(horizontal: !wraps, vertical: true)
+                .frame(width: 52, height: 52)
+                .background(Circle().fill(state.kind.wash))
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(state.word)
+                    .sdScaledFont(24, relativeTo: .title2, weight: .bold)
+                    .foregroundStyle(SD.Colors.textPrimary)
+                    .contentTransition(.opacity)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let sentence = readoutDetail {
+                    Text(sentence)
+                        .font(SD.Typography.callout)
+                        .foregroundStyle(SD.Colors.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 0)
         }
+        // One element: the word is its label (what VoiceOver and the journeys
+        // read), the device's sentence its value.
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(state.word)
         .accessibilityValue(readoutDetail ?? "")
         .accessibilityIdentifier("detail.monitoring")
     }
 
-    /// The device's identity, then the active-monitoring card: the mode and
-    /// variant the DEVICE reports, its state word, the reason in plain words,
-    /// the alert outputs, and Stop/Resume. The one place that says what is
-    /// monitoring now (audit A6-5: it used to be said in five).
-    private var instrumentPanel: some View {
-        let accessible = typeSize.isAccessibilitySize
-        return VStack(alignment: .leading, spacing: SD.Space.sm) {
-            SDStatusPill(status: presenceStatus, text: ConnectionTruth.label(presence))
-                .accessibilityLabel(ConnectionTruth.spoken(presence))
-                .accessibilityIdentifier("detail.online")
-
+    /// Which device this is and whether it is there, above the camera: the
+    /// name at the size of a page title, the presence pill and when it last
+    /// reported.
+    private var identityHeader: some View {
+        VStack(alignment: .leading, spacing: SD.Space.xs) {
             Text(device.name)
-                .font(SD.Typography.title)
+                .sdScaledFont(30, relativeTo: .largeTitle, weight: .bold)
+                .kerning(-0.4)
                 .foregroundStyle(SD.Colors.textPrimary)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
-
-            activeMonitoringCard(accessible: accessible)
+            (typeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: SD.Space.xs))
+                : AnyLayout(HStackLayout(spacing: SD.Space.xs))) {
+                SDStatusPill(status: presenceStatus, text: ConnectionTruth.label(presence))
+                    .accessibilityLabel(ConnectionTruth.spoken(presence))
+                    .accessibilityIdentifier("detail.online")
+                if let seen = lastReportLine {
+                    Text(seen)
+                        .font(SD.Typography.caption)
+                        .foregroundStyle(SD.Colors.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
         }
-        .animation(SD.Motion.resolved(SD.Motion.status, reduceMotion: reduceMotion), value: instrument.kind)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// "Updated just now" while it reports; nothing before the first answer.
+    private var lastReportLine: String? {
+        guard hasLoaded, let seen = device.lastSeen else { return nil }
+        return "Updated " + Self.ago(Date(timeIntervalSince1970: seen), now: now).lowercased()
+    }
+
+    /// The status card: is it protecting (the readout), what it is watching
+    /// for — the mode and variant the DEVICE reports — the alert outputs, and
+    /// Stop/Resume. The one place that says what is monitoring now (audit
+    /// A6-5: it used to be said in five).
+    private var instrumentPanel: some View {
+        activeMonitoringCard(accessible: typeSize.isAccessibilitySize)
+            .animation(SD.Motion.resolved(SD.Motion.status, reduceMotion: reduceMotion), value: instrument.kind)
     }
 
     /// The running mode's title and variant, as the device reports them.
@@ -641,66 +693,35 @@ struct DeviceDetailView: View {
     private func activeMonitoringCard(accessible: Bool) -> some View {
         let state = instrument
         return VStack(alignment: .leading, spacing: SD.Space.sm) {
-            HStack(alignment: .center, spacing: SD.Space.sm) {
-                Group {
-                    if customMonitoringActive {
-                        Image(systemName: "sparkles")
-                    } else {
-                        Image(systemName: Preset.icon(for: activeBase))
-                    }
-                }
-                .sdScaledFont(17, relativeTo: .body, weight: .regular)
-                .foregroundStyle(SD.Colors.textPrimary)
-                .frame(width: 40, height: 40)
-                .background(RoundedRectangle(cornerRadius: SD.Radius.md, style: .continuous).fill(SD.Colors.surfaceRaised))
-                .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
-                    SDEyebrow("Monitoring now")
-                    Text(activeHeading)
-                        .font(SD.Typography.headline)
-                        .foregroundStyle(SD.Colors.textPrimary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if let phase = activePhase {
-                        Text(phase.word)
-                            .font(SD.Typography.caption.weight(.medium))
-                            .foregroundStyle(SD.Colors.textSecondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                Spacer(minLength: 0)
-            }
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel("Monitoring now: \(activeHeading)" + (activePhase.map { ", \($0.word)" } ?? ""))
-            .accessibilityIdentifier("detail.activeMode")
+            // The answer to "is it protecting?", large, first.
+            readout(state)
 
-            // Side by side when the word and the control fit on one line;
-            // stacked otherwise ("Status unknown" beside "Stop monitoring"
-            // wrapped the word) and always at accessibility sizes.
+            Rectangle()
+                .fill(SD.Colors.border)
+                .frame(height: 1)
+                .padding(.vertical, SD.Space.xxs)
+                .accessibilityHidden(true)
+
+            // What it is watching for, and the control that pauses it. Side by
+            // side when both fit on one line; stacked otherwise and always at
+            // accessibility sizes.
             if accessible {
                 VStack(alignment: .leading, spacing: SD.Space.sm) {
-                    readout(state, wraps: true)
+                    activeModeLine
                     protectionControl
                 }
             } else {
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .center, spacing: SD.Space.sm) {
-                        readout(state, wraps: false)
+                        activeModeLine
                         Spacer(minLength: SD.Space.xs)
                         protectionControl.fixedSize()
                     }
                     VStack(alignment: .leading, spacing: SD.Space.sm) {
-                        readout(state, wraps: true)
+                        activeModeLine
                         protectionControl
                     }
                 }
-            }
-
-            if let sentence = readoutDetail {
-                Text(sentence)
-                    .font(SD.Typography.callout)
-                    .foregroundStyle(SD.Colors.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityHidden(true)  // the readout's value says it
             }
 
             switchProgressLine
@@ -750,12 +771,35 @@ struct DeviceDetailView: View {
         }
         .padding(SD.Space.md)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: SD.Radius.camera, style: .continuous)
-                .fill(SD.Colors.surface)
-        )
+        .homeCardSurface()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("detail.activeCard")
+    }
+
+    /// The running mode, with its glyph: "Watching for · Driver Safety · Standard".
+    private var activeModeLine: some View {
+        HStack(alignment: .center, spacing: SD.Space.sm) {
+            HomeGlyph(symbol: customMonitoringActive ? "sparkles" : Preset.icon(for: activeBase),
+                      tint: SD.Colors.accent, wash: SD.Colors.accentMuted, size: 36, squircle: true)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Watching for")
+                    .font(SD.Typography.caption)
+                    .foregroundStyle(SD.Colors.textSecondary)
+                Text(activeHeading)
+                    .font(SD.Typography.headline)
+                    .foregroundStyle(SD.Colors.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let phase = activePhase {
+                    Text(phase.word)
+                        .font(SD.Typography.caption.weight(.medium))
+                        .foregroundStyle(SD.Colors.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Monitoring now: \(activeHeading)" + (activePhase.map { ", \($0.word)" } ?? ""))
+        .accessibilityIdentifier("detail.activeMode")
     }
 
     /// A switch to ANOTHER mode in flight or just failed, said on the card
@@ -818,46 +862,117 @@ struct DeviceDetailView: View {
     /// Device health, folded to one line until someone opens it: the status
     /// readout above already says whether it is monitoring, so the component
     /// detail is for whoever goes looking.
-    private var healthSection: some View {
+    /// The device itself: which unit it is, the things you manage about it,
+    /// and its health detail, folded until someone opens it.
+    private var deviceSection: some View {
         VStack(alignment: .leading, spacing: SD.Space.sm) {
-            Button {
-                withAnimation(SD.Motion.resolved(SD.Motion.spatial, reduceMotion: reduceMotion)) {
-                    healthOverride = !showHealth
-                }
-            } label: {
-                HStack(alignment: .center, spacing: SD.Space.sm) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        SDEyebrow("Device health")
-                        Text(healthSummary)
-                            .font(SD.Typography.callout)
-                            .foregroundStyle(SD.Colors.textSecondary)
-                            .multilineTextAlignment(.leading)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    Spacer(minLength: SD.Space.xs)
-                    Image(systemName: "chevron.down")
-                        .sdScaledFont(13, relativeTo: .footnote, weight: .semibold)
-                        .foregroundStyle(SD.Colors.textTertiary)
-                        .rotationEffect(.degrees(showHealth ? 180 : 0))
-                }
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
+            HomeSectionHeader(title: "Device")
+            aboutDevice
+            manageCard
+            healthSection
+        }
+    }
+
+    /// Things you do about the device rather than with it. Only actions that
+    /// exist: there is no restart or remove endpoint, so neither is offered.
+    private var manageCard: some View {
+        HomeRowsCard {
+            Button { showZones = true } label: {
+                HomeRow(icon: "square.dashed", tint: SD.Colors.accent, wash: SD.Colors.accentMuted,
+                        title: "Detection areas", detail: "Where rules apply in the picture")
             }
             .buttonStyle(SDUndimmedButtonStyle())
-            .accessibilityLabel("Device health")
-            .accessibilityValue(healthSummary)
-            .accessibilityHint(showHealth ? "Hides the details" : "Shows camera, AI, network and detection capabilities")
-            .accessibilityAddTraits(.isHeader)
-            .accessibilityIdentifier("detail.health")
-
-            if showHealth {
-                healthCard
-                    .transition(.opacity)
+            OrynRowDivider(inset: 32 + SD.Space.sm)
+            Button { showDoctor = true } label: {
+                HomeRow(icon: "stethoscope", tint: SD.Colors.accent, wash: SD.Colors.accentMuted,
+                        title: "Connection help", detail: "Check each step from this iPhone to the camera")
+            }
+            .buttonStyle(SDUndimmedButtonStyle())
+            .accessibilityIdentifier("detail.connectionHelp")
+            if state.isDemo {
+                OrynRowDivider(inset: 32 + SD.Space.sm)
+                Button { showDemoTrigger = true } label: {
+                    HomeRow(icon: "play.circle", tint: SD.Colors.accent, wash: SD.Colors.accentMuted,
+                            title: "Run a demo alert", detail: "Simulated: see an alert end to end")
+                }
+                .buttonStyle(SDUndimmedButtonStyle())
             }
         }
     }
 
-    private var showHealth: Bool { healthOverride ?? healthNeedsAttention }
+    private var healthSection: some View {
+        HomeCard(padding: 0) {
+            VStack(alignment: .leading, spacing: 0) {
+                Button {
+                    withAnimation(SD.Motion.resolved(SD.Motion.spatial, reduceMotion: reduceMotion)) {
+                        healthOverride = !showHealth
+                    }
+                } label: {
+                    HStack(alignment: .center, spacing: SD.Space.sm) {
+                        HomeGlyph(symbol: "heart.text.square", tint: healthTint, wash: healthWash, size: 32, squircle: true)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Device health")
+                                .font(SD.Typography.body)
+                                .foregroundStyle(SD.Colors.textPrimary)
+                            Text(healthSummary)
+                                .font(SD.Typography.caption)
+                                .foregroundStyle(SD.Colors.textSecondary)
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: SD.Space.xs)
+                        Image(systemName: "chevron.down")
+                            .sdScaledFont(13, relativeTo: .footnote, weight: .semibold)
+                            .foregroundStyle(SD.Colors.textTertiary)
+                            .rotationEffect(.degrees(showHealth ? 180 : 0))
+                    }
+                    .padding(.vertical, SD.Space.sm)
+                    .frame(minHeight: 52)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(SDUndimmedButtonStyle())
+                .accessibilityLabel("Device health")
+                .accessibilityValue(healthSummary)
+                .accessibilityHint(showHealth ? "Hides the details" : "Shows camera, AI, network and detection capabilities")
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("detail.health")
+
+                if showHealth {
+                    Rectangle().fill(SD.Colors.border).frame(height: 1)
+                        .accessibilityHidden(true)
+                    healthCard
+                        .padding(.vertical, SD.Space.sm)
+                        .transition(.opacity)
+                }
+            }
+            .padding(.horizontal, SD.Space.md)
+            .padding(.vertical, SD.Space.xxs)
+        }
+    }
+
+    /// The health glyph's colours: green only for "reporting, every part working".
+    private var healthTint: Color {
+        guard deviceLive, device.health != nil else { return SD.Colors.textSecondary }
+        return healthNeedsAttention ? SD.Colors.warning : SD.Colors.success
+    }
+
+    private var healthWash: Color {
+        guard deviceLive, device.health != nil else { return SD.Colors.surfaceRaised }
+        return healthNeedsAttention ? SD.Colors.warningMuted : SD.Colors.successMuted
+    }
+
+    /// Open by itself when the device isn't reporting or a part says it is
+    /// failing or degraded. A part that merely can't say (an "unknown" AI
+    /// accelerator on a unit without one) is counted in the summary line but
+    /// does not unfold the technical list over the page.
+    private var showHealth: Bool { healthOverride ?? healthOpensItself }
+
+    private var healthOpensItself: Bool {
+        guard deviceLive, let health = device.health else { return true }
+        let parts = [health.camera, health.accelerator, monitoringComponent(health), health.network].compactMap { $0 }
+        if parts.contains(where: { $0.isKnown && $0.state != "ok" }) { return true }
+        return PerceptionPresentation.degradedSummary(device.status?.perception, live: deviceLive) != nil
+    }
 
     /// Anything short of "reporting, and every component working".
     private var healthNeedsAttention: Bool {
@@ -875,10 +990,9 @@ struct DeviceDetailView: View {
         let parts = [health.camera, health.accelerator, monitoringComponent(health), health.network].compactMap { $0 }
         guard !parts.isEmpty else { return "No components reported." }
         let notOK = parts.filter { $0.state != "ok" }.count
-        let fps = health.camera?.metric("fps").map { " · camera \($0) fps" } ?? ""
         return notOK == 0
-            ? "All \(parts.count) components working\(fps)"
-            : "\(notOK) of \(parts.count) components need attention\(fps)"
+            ? "Everything is working"
+            : "\(notOK) of \(parts.count) parts need a look"
     }
 
     // MARK: Health
@@ -916,45 +1030,68 @@ struct DeviceDetailView: View {
             }
 
             capabilitiesCard
-
-            aboutDevice
         }
     }
 
-    /// Which unit this is, as the server knows it (M8.4): the device screen
-    /// named the device but never said which physical unit, how it is set up
-    /// to be used, or when it last reported. Only stored fields; a field the
-    /// device has not sent says so.
+    /// Which unit this is, as the server knows it (M8.4): the device's
+    /// identity card — its name, what it is set up for, which physical unit,
+    /// its connection and when it last reported. Only stored fields; a field
+    /// the device has not sent says so. (No firmware version: the account
+    /// server does not report one.)
     private var aboutDevice: some View {
-        VStack(alignment: .leading, spacing: SD.Space.xs) {
-            SDEyebrow("About this device")
-                .accessibilityAddTraits(.isHeader)
-                .padding(.top, SD.Space.md)
-            aboutRow("Device ID", device.hardwareId ?? "Not reported yet")
-            aboutRow("Set up for", device.status?.roleTitle ?? "Not reported yet")
-            aboutRow("Last report", device.lastSeen.map {
-                Self.ago(Date(timeIntervalSince1970: $0), now: now)
-            } ?? "Never")
-        }
-        .accessibilityIdentifier("detail.about")
-    }
-
-    private func aboutRow(_ label: String, _ value: String) -> some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(label).font(SD.Typography.caption).foregroundStyle(SD.Colors.textTertiary)
-                Spacer(minLength: SD.Space.xs)
-                Text(value).font(SD.Typography.caption.monospacedDigit()).foregroundStyle(SD.Colors.textSecondary)
-                    .textSelection(.enabled)
+        HomeCard {
+            VStack(alignment: .leading, spacing: SD.Space.sm) {
+                // Stacked at accessibility sizes, where three columns broke
+                // the name and "Rename" mid-word.
+                (typeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: SD.Space.sm))
+                    : AnyLayout(HStackLayout(alignment: .center, spacing: SD.Space.sm))) {
+                    HomeGlyph(symbol: "video", tint: SD.Colors.textPrimary, wash: SD.Colors.surfaceRaised,
+                              size: 48, squircle: true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(device.name)
+                            .font(SD.Typography.headline)
+                            .foregroundStyle(SD.Colors.textPrimary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text("SensorDyme camera")
+                            .font(SD.Typography.caption)
+                            .foregroundStyle(SD.Colors.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if !typeSize.isAccessibilitySize { Spacer(minLength: SD.Space.xs) }
+                    Button {
+                        newName = device.name
+                        showRename = true
+                    } label: {
+                        Text("Rename")
+                            .font(SD.Typography.label.weight(.semibold))
+                            .foregroundStyle(SD.Colors.accent)
+                            .padding(.horizontal, SD.Space.sm)
+                            .frame(minHeight: 34)
+                            .background(Capsule().fill(SD.Colors.accentMuted))
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(SDPressStyle(scale: 0.95))
+                    .accessibilityLabel("Rename device")
+                    .accessibilityIdentifier("detail.rename")
+                }
+                VStack(alignment: .leading, spacing: 0) {
+                    HomeFactRow(label: "Connection", value: ConnectionTruth.label(presence))
+                    OrynRowDivider(inset: 0)
+                    HomeFactRow(label: "Set up for", value: device.status?.roleTitle ?? "Not reported yet")
+                    OrynRowDivider(inset: 0)
+                    HomeFactRow(label: "Last report", value: device.lastSeen.map {
+                        Self.ago(Date(timeIntervalSince1970: $0), now: now)
+                    } ?? "Never")
+                    OrynRowDivider(inset: 0)
+                    HomeFactRow(label: "Device ID", value: device.hardwareId ?? "Not reported yet",
+                                mono: device.hardwareId != nil)
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("detail.about")
             }
-            VStack(alignment: .leading, spacing: 1) {
-                Text(label).font(SD.Typography.caption).foregroundStyle(SD.Colors.textTertiary)
-                Text(value).font(SD.Typography.caption.monospacedDigit()).foregroundStyle(SD.Colors.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
-            }
         }
-        .accessibilityElement(children: .combine)
     }
 
     /// What the device can detect right now, from `status.capabilities`:
@@ -1084,14 +1221,13 @@ struct DeviceDetailView: View {
     /// where rules apply, and the report. A row of three, stacked at
     /// accessibility sizes.
     private var actionKeys: some View {
-        let layout = typeSize.isAccessibilitySize
+        let accessible = typeSize.isAccessibilitySize
+        let layout = accessible
             ? AnyLayout(VStackLayout(spacing: SD.Space.xs))
             : AnyLayout(HStackLayout(spacing: SD.Space.xs))
         return layout {
             Button { alertOpenProblem = nil; showHistory = true } label: {
-                // No red "Alert" label: a recent alert is already stated in
-                // the readout line above and arrives as a notification.
-                InstrumentKey(icon: "clock.arrow.circlepath", title: "Activity")
+                actionKey(icon: "clock.arrow.circlepath", title: "Activity", attention: alertActive)
             }
             .buttonStyle(SDPressStyle())
             .accessibilityLabel(alertActive ? "Activity, alert in the last minute" : "Activity")
@@ -1099,7 +1235,7 @@ struct DeviceDetailView: View {
             .accessibilityIdentifier("detail.history")
 
             Button { showZones = true } label: {
-                InstrumentKey(icon: "square.dashed", title: "Areas")
+                actionKey(icon: "square.dashed", title: "Areas")
             }
             .buttonStyle(SDPressStyle())
             .accessibilityLabel("Detection areas")
@@ -1107,7 +1243,7 @@ struct DeviceDetailView: View {
             .accessibilityIdentifier("detail.zones")
 
             Button { showReport = true } label: {
-                InstrumentKey(icon: "chart.bar", title: "Report")
+                actionKey(icon: "chart.bar", title: "Report")
             }
             .buttonStyle(SDPressStyle())
             .accessibilityLabel("Report")
@@ -1115,21 +1251,25 @@ struct DeviceDetailView: View {
 
             // M13: the camera full screen with what the AI sees, for showing it.
             Button { openPresentation() } label: {
-                InstrumentKey(icon: "play.rectangle", title: "Present")
+                actionKey(icon: "play.rectangle", title: "Present")
             }
             .buttonStyle(SDPressStyle())
             .accessibilityLabel("Presentation mode")
             .accessibilityHint("Full screen: the camera, what the AI sees, and the mode switch")
             .accessibilityIdentifier("detail.present")
+        }
+    }
 
-            if state.isDemo {
-                Button { showDemoTrigger = true } label: {
-                    InstrumentKey(icon: "play.circle", title: "Demo alert")
-                }
-                .buttonStyle(SDPressStyle())
-                .accessibilityLabel("Run a demo alert")
-                .accessibilityHint("Simulated: see an alert end to end")
-            }
+    /// A key in the row: a tile normally, a full-width row at accessibility
+    /// sizes, where four tiles side by side would cut their words.
+    @ViewBuilder
+    private func actionKey(icon: String, title: String, attention: Bool = false) -> some View {
+        if typeSize.isAccessibilitySize {
+            HomeRow(icon: icon, tint: SD.Colors.accent, wash: SD.Colors.accentMuted, title: title)
+                .padding(.horizontal, SD.Space.md)
+                .background(RoundedRectangle(cornerRadius: SD.Radius.lg, style: .continuous).fill(SD.Colors.surface))
+        } else {
+            HomeActionTile(icon: icon, title: title, attention: attention)
         }
     }
 
@@ -1137,26 +1277,44 @@ struct DeviceDetailView: View {
     private var recentActivity: some View {
         let recent = Array(events.prefix(3))
         return VStack(alignment: .leading, spacing: SD.Space.sm) {
-            SDSectionHeader(title: "Recent activity",
-                            action: events.isEmpty ? nil : ("See all", { alertOpenProblem = nil; showHistory = true }))
+            HomeSectionHeader(title: "Recent activity",
+                              actionTitle: events.isEmpty ? nil : "See all",
+                              action: { alertOpenProblem = nil; showHistory = true })
             if recent.isEmpty {
-                Text(hasLoaded
-                     ? "Nothing to report yet. Events appear here as soon as \(device.name) sees something worth telling you about."
-                     : "Loading…")
-                    .font(SD.Typography.callout)
-                    .foregroundStyle(SD.Colors.textTertiary)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(recent.enumerated()), id: \.element.id) { index, event in
-                        TimelineRow(event: event, isLast: index == recent.count - 1,
-                                    expanded: expandedEventID == event.id, relativeTime: true,
-                                    identifier: "detail.activity.row",
-                                    onToggle: { expandedEventID = expandedEventID == event.id ? nil : event.id },
-                                    onExplain: { selectedEvent = event })
+                HomeCard {
+                    if hasLoaded {
+                        HStack(alignment: .center, spacing: SD.Space.sm) {
+                            HomeGlyph(symbol: "checkmark", tint: SD.Colors.success, wash: SD.Colors.successMuted,
+                                      size: 36)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Nothing to report yet")
+                                    .font(SD.Typography.body.weight(.medium))
+                                    .foregroundStyle(SD.Colors.textPrimary)
+                                Text("Events appear here as soon as \(device.name) sees something worth telling you about.")
+                                    .font(SD.Typography.caption)
+                                    .foregroundStyle(SD.Colors.textSecondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        .accessibilityElement(children: .combine)
+                    } else {
+                        SDLoadingState(message: "Loading activity…")
+                            .padding(.vertical, -SD.Space.md)
                     }
                 }
-                .animation(SD.Motion.resolved(SD.Motion.standard, reduceMotion: reduceMotion), value: expandedEventID)
+            } else {
+                HomeCard(padding: SD.Space.md) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array(recent.enumerated()), id: \.element.id) { index, event in
+                            TimelineRow(event: event, isLast: index == recent.count - 1,
+                                        expanded: expandedEventID == event.id, relativeTime: true,
+                                        identifier: "detail.activity.row",
+                                        onToggle: { expandedEventID = expandedEventID == event.id ? nil : event.id },
+                                        onExplain: { selectedEvent = event })
+                        }
+                    }
+                    .animation(SD.Motion.resolved(SD.Motion.standard, reduceMotion: reduceMotion), value: expandedEventID)
+                }
             }
         }
     }
@@ -1234,14 +1392,9 @@ struct DeviceDetailView: View {
         let rest = presets.filter { customReplacesModes || $0.id != activeBase }
         let available = running + rest.filter { unavailableReason($0.id) == nil }
         let unavailable = rest.filter { unavailableReason($0.id) != nil }
-        return VStack(alignment: .leading, spacing: SD.Space.md) {
-            VStack(alignment: .leading, spacing: 2) {
-                SDSectionHeader(title: "Monitoring modes")
-                Text("Tap a mode to switch with its standard settings. Advanced has each mode's settings.")
-                    .font(SD.Typography.caption)
-                    .foregroundStyle(SD.Colors.textTertiary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+        return VStack(alignment: .leading, spacing: SD.Space.sm) {
+            HomeSectionHeader(title: "Monitoring modes",
+                              subtitle: "Tap a mode to switch with its standard settings. The slider key has each mode's settings.")
 
             // What is ACTUALLY running, when it is not one of the presets
             // below. The device reports this itself, so it cannot disagree
@@ -1281,10 +1434,7 @@ struct DeviceDetailView: View {
                     }
                 }
                 .padding(SD.Space.md)
-                .background(
-                    RoundedRectangle(cornerRadius: SD.Radius.camera, style: .continuous)
-                        .fill(SD.Colors.surface)
-                )
+                .homeCardSurface()
             }
 
             // The device refused the latest rules (all or nothing) and kept
@@ -1306,28 +1456,43 @@ struct DeviceDetailView: View {
             }
 
             if !available.isEmpty {
-                VStack(alignment: .leading, spacing: 0) {
+                HomeRowsCard {
                     ForEach(available) { preset in
                         modeRow(preset)
-                        if preset.id != available.last?.id { OrynRowDivider(inset: 28 + SD.Space.sm) }
+                        if preset.id != available.last?.id { OrynRowDivider(inset: Self.modeGlyphSide + SD.Space.sm) }
                     }
                 }
             }
 
             if !unavailable.isEmpty {
-                VStack(alignment: .leading, spacing: SD.Space.xxs) {
-                    SDEyebrow("Not available on this device")
+                VStack(alignment: .leading, spacing: SD.Space.xs) {
+                    Text("Not available on this device")
+                        .font(SD.Typography.label)
+                        .foregroundStyle(SD.Colors.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityAddTraits(.isHeader)
                         .padding(.top, SD.Space.xs)
-                    ForEach(unavailable) { preset in
-                        modeRow(preset)
-                        if preset.id != unavailable.last?.id { OrynRowDivider(inset: 28 + SD.Space.sm) }
+                        .padding(.leading, SD.Space.xxs)
+                    HomeRowsCard {
+                        ForEach(unavailable) { preset in
+                            modeRow(preset)
+                            if preset.id != unavailable.last?.id {
+                                OrynRowDivider(inset: Self.modeGlyphSide + SD.Space.sm)
+                            }
+                        }
                     }
                 }
             }
 
             nodesSection
+                .id("nodes")
+                .padding(.top, SD.Space.xs)
         }
     }
+
+    /// The side of a mode row's glyph tile; the row's dividers and the
+    /// variant chips start after it.
+    private static let modeGlyphSide: CGFloat = 32
 
     // MARK: Monitoring nodes
 
@@ -1339,11 +1504,21 @@ struct DeviceDetailView: View {
     @ViewBuilder private var nodesSection: some View {
         if let report = perceptionReport {
             VStack(alignment: .leading, spacing: SD.Space.xs) {
-                SDEyebrow(report.simulated == true ? "Running on this device · simulated" : "Running on this device")
-                ForEach(report.nodes.filter { $0.isRunning || $0.state == "failed" }) { node in
-                    nodeRow(node)
+                Text(report.simulated == true ? "Running on this device · simulated" : "Running on this device")
+                    .font(SD.Typography.label)
+                    .foregroundStyle(SD.Colors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.leading, SD.Space.xxs)
+                HomeCard {
+                    VStack(alignment: .leading, spacing: SD.Space.sm) {
+                        ForEach(report.nodes.filter { $0.isRunning || $0.state == "failed" }) { node in
+                            nodeRow(node)
+                            OrynRowDivider(inset: 0)
+                        }
+                        occupancyToggle(report)
+                    }
                 }
-                occupancyToggle(report)
             }
             // Its own element, so the id names the section without replacing the
             // rows' and the switch's own ids (journey 24 found no switch).
@@ -1480,7 +1655,6 @@ struct DeviceDetailView: View {
                 variantChips(preset)
             }
         }
-        .sdZoomSource(.mode(preset.id), in: zoomNS, cornerRadius: SD.Radius.lg, enabled: zoomEnabled)
     }
 
     /// What one tap on a row does, by its state: switch (with the catalog's
@@ -1506,7 +1680,11 @@ struct DeviceDetailView: View {
             }
         } label: {
             HStack(alignment: .center, spacing: SD.Space.sm) {
+                // The zoom into the mode's detail grows from its glyph: a zoom source
+                // draws a soft system shadow, which on the whole row read as a grey
+                // slab on the white card.
                 modeGlyph(preset.id, active: state.isSelected, unavailable: state.isUnavailable)
+                    .sdZoomSource(.mode(preset.id), in: zoomNS, cornerRadius: SD.Radius.sm, enabled: zoomEnabled)
                 modeRowText(preset, state: state)
                 Spacer(minLength: SD.Space.xxs)
                 modeStateGlyph(state)
@@ -1615,8 +1793,13 @@ struct DeviceDetailView: View {
                     variantChip(preset, variant)
                 }
             }
-            .padding(.leading, 28 + SD.Space.sm)
+            .padding(.leading, Self.modeGlyphSide + SD.Space.sm + SD.Space.md)
+            .padding(.trailing, SD.Space.md)
+            .padding(.bottom, SD.Space.xs)
         }
+        // Scrolls edge to edge of the card, so a chip slides under its rim
+        // rather than being cut at the text margin.
+        .padding(.horizontal, -SD.Space.md)
     }
 
     private func variantChip(_ preset: CatalogPreset, _ variant: PresetVariantInfo) -> some View {
@@ -1641,13 +1824,18 @@ struct DeviceDetailView: View {
         .accessibilityIdentifier("preset.variant.\(variant.id)")
     }
 
-    /// The mode's symbol. Bone when it runs, steel otherwise.
+    /// The mode's symbol on its tile: the accent wash when it runs, quiet otherwise.
     private func modeGlyph(_ id: String, active: Bool, unavailable: Bool) -> some View {
-        let color = active ? SD.Colors.textPrimary : (unavailable ? SD.Colors.textTertiary : SD.Colors.textSecondary)
+        let color = active ? SD.Colors.accent : (unavailable ? SD.Colors.textTertiary : SD.Colors.textSecondary)
         return Image(systemName: Preset.icon(for: id))
-            .sdScaledFont(15, relativeTo: .subheadline, weight: .regular)
+            .sdScaledFont(14, relativeTo: .subheadline, weight: .semibold)
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             .foregroundStyle(color)
-            .frame(width: 28)
+            .frame(width: Self.modeGlyphSide, height: Self.modeGlyphSide)
+            .background(
+                RoundedRectangle(cornerRadius: SD.Radius.sm, style: .continuous)
+                    .fill(active ? SD.Colors.accentMuted : SD.Colors.surfaceRaised)
+            )
             .accessibilityHidden(true)
     }
 

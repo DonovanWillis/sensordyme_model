@@ -61,14 +61,10 @@ struct LocalDeviceCard: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: SD.Space.sm) {
-            Image(systemName: "video")
-                .sdScaledFont(18, relativeTo: .title3, weight: .light)
-                // Drawn in a fixed frame: past XXXL the glyph would overflow it.
-                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                .foregroundStyle(TrustedDevices.isLive(presence) ? SD.Colors.textSecondary : SD.Colors.textTertiary)
-                .frame(width: 40, height: 40)
-                .background(RoundedRectangle(cornerRadius: SD.Radius.md, style: .continuous).fill(SD.Colors.canvas))
-                .accessibilityHidden(true)
+            HomeGlyph(symbol: "video",
+                      tint: TrustedDevices.isLive(presence) ? SD.Colors.accent : SD.Colors.textSecondary,
+                      wash: TrustedDevices.isLive(presence) ? SD.Colors.accentMuted : SD.Colors.surfaceRaised,
+                      size: 44, squircle: true)
             VStack(alignment: .leading, spacing: 4) {
                 Text(device.name)
                     .font(SD.Typography.headline)
@@ -89,14 +85,12 @@ struct LocalDeviceCard: View {
                 }
             }
             Spacer(minLength: SD.Space.xs)
-            Image(systemName: "chevron.right")
-                .sdScaledFont(13, relativeTo: .footnote, weight: .semibold)
-                .foregroundStyle(SD.Colors.textSecondary)
-                .accessibilityHidden(true)
+            HomeChevron()
+                .padding(.top, SD.Space.xs)
         }
         .padding(SD.Space.md)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: SD.Radius.lg, style: .continuous).fill(SD.Colors.surface))
+        .homeCardSurface()
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(device.name), \(TrustedDevices.label(presence)), \(TrustedDevices.detail(presence, now: now))")
@@ -112,7 +106,7 @@ struct LocalDevicesSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: SD.Space.sm) {
-            SDSectionHeader(title: "Paired with this iPhone")
+            HomeSectionHeader(title: "Paired with this iPhone")
             if let caption {
                 Text(caption)
                     .font(SD.Typography.caption)
@@ -269,6 +263,12 @@ struct LocalDeviceView: View {
 
     private func header(_ device: TrustedDevice) -> some View {
         VStack(alignment: .leading, spacing: SD.Space.xs) {
+            Text(device.name)
+                .sdScaledFont(30, relativeTo: .largeTitle, weight: .bold)
+                .kerning(-0.4)
+                .foregroundStyle(SD.Colors.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
             HStack(spacing: SD.Space.xs) {
                 SDStatusPill(status: live ? (protection == "protecting" ? .online : .offline)
                                  : (presence == .searching ? .connecting : .offline),
@@ -374,14 +374,34 @@ struct LocalDeviceView: View {
         }
     }
 
+    /// The status glyph for what the camera reports about protection.
+    private var protectionKind: InstrumentState.Kind {
+        switch protection {
+        case "protecting"?: .ready
+        case "stopped"?: .stopped
+        case "not_protecting"?: .degraded
+        default: live ? .unknown : .offline
+        }
+    }
+
     private var monitoring: some View {
+        HomeCard {
+            monitoringContent
+        }
+    }
+
+    private var monitoringContent: some View {
         VStack(alignment: .leading, spacing: SD.Space.sm) {
-            SDSectionHeader(title: "Monitoring")
-            Text(monitoringText)
-                .font(SD.Typography.body)
-                .foregroundStyle(SD.Colors.textPrimary)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier("local.monitoring")
+            HStack(alignment: .center, spacing: SD.Space.sm) {
+                HomeGlyph(symbol: InstrumentState.symbol(protectionKind), tint: protectionKind.tint,
+                          wash: protectionKind.wash, size: 44)
+                Text(monitoringText)
+                    .font(SD.Typography.body.weight(.medium))
+                    .foregroundStyle(SD.Colors.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("local.monitoring")
+                Spacer(minLength: 0)
+            }
             let stopped = protection == "stopped"
             Button {
                 if stopped { send(stop: false) } else { confirmStop = true }
@@ -433,39 +453,36 @@ struct LocalDeviceView: View {
 
     private func modes(_ presets: LocalPresets) -> some View {
         VStack(alignment: .leading, spacing: SD.Space.sm) {
-            SDSectionHeader(title: "Mode")
-            ForEach(presets.presets) { preset in
-                let active = presets.activeBase == preset.name
-                Button {
-                    choose(preset.name)
-                } label: {
-                    HStack {
-                        Image(systemName: Preset.icon(for: preset.name))
-                            .frame(width: 24)
-                            .accessibilityHidden(true)
-                        Text(preset.title)
-                            .font(SD.Typography.body)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Spacer()
-                        if switching == preset.name {
-                            ProgressView().controlSize(.small)
-                        } else if active {
-                            Image(systemName: "checkmark").accessibilityLabel("Active")
+            HomeSectionHeader(title: "Mode",
+                              subtitle: "Chosen on the camera directly. Your account learns the change from the camera's next report.")
+            HomeRowsCard {
+                ForEach(presets.presets) { preset in
+                    let active = presets.activeBase == preset.name
+                    Button {
+                        choose(preset.name)
+                    } label: {
+                        HomeRow(icon: Preset.icon(for: preset.name),
+                                tint: active ? SD.Colors.accent : SD.Colors.textSecondary,
+                                wash: active ? SD.Colors.accentMuted : SD.Colors.surfaceRaised,
+                                title: preset.title) {
+                            if switching == preset.name {
+                                ProgressView().controlSize(.small)
+                            } else if active {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .foregroundStyle(SD.Colors.success)
+                                    .accessibilityLabel("Active")
+                            }
                         }
                     }
-                    .foregroundStyle(SD.Colors.textPrimary)
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
+                    .buttonStyle(SDUndimmedButtonStyle())
+                    .disabled(switching != nil || active)
+                    .accessibilityAddTraits(active ? .isSelected : [])
+                    .accessibilityIdentifier("local.mode.\(preset.name)")
+                    if preset.id != presets.presets.last?.id {
+                        OrynRowDivider(inset: 32 + SD.Space.sm)
+                    }
                 }
-                .buttonStyle(.plain)
-                .disabled(switching != nil || active)
-                .accessibilityAddTraits(active ? .isSelected : [])
-                .accessibilityIdentifier("local.mode.\(preset.name)")
             }
-            Text("Chosen on the camera directly. Your account learns the change from the camera's next report.")
-                .font(SD.Typography.caption)
-                .foregroundStyle(SD.Colors.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -521,21 +538,25 @@ struct LocalDeviceView: View {
 
     private var history: some View {
         VStack(alignment: .leading, spacing: SD.Space.sm) {
-            SDSectionHeader(title: "On this camera")
-            if let eventsProblem {
-                Text(eventsProblem)
-                    .font(SD.Typography.caption)
-                    .foregroundStyle(SD.Colors.warning)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if events.isEmpty {
-                Text(live ? "Nothing recorded on the camera yet." : "The camera's history is read from it directly, once it answers.")
-                    .font(SD.Typography.callout)
-                    .foregroundStyle(SD.Colors.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else {
-                ForEach(events.prefix(30), id: \.eventKey) { event in
-                    LocalEventRow(event: event, fetchedAt: eventsFetchedAt)
+            HomeSectionHeader(title: "On this camera")
+            HomeCard {
+                VStack(alignment: .leading, spacing: SD.Space.sm) {
+                    if let eventsProblem {
+                        Text(eventsProblem)
+                            .font(SD.Typography.caption)
+                            .foregroundStyle(SD.Colors.warning)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if events.isEmpty {
+                        Text(live ? "Nothing recorded on the camera yet." : "The camera's history is read from it directly, once it answers.")
+                            .font(SD.Typography.callout)
+                            .foregroundStyle(SD.Colors.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        ForEach(events.prefix(30), id: \.eventKey) { event in
+                            LocalEventRow(event: event, fetchedAt: eventsFetchedAt)
+                        }
+                    }
                 }
             }
         }

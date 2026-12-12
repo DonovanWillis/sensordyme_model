@@ -20,17 +20,25 @@ struct DeviceReadinessCard: View {
     @State private var loading = true
 
     var body: some View {
-        SDCard {
+        HomeCard {
             VStack(alignment: .leading, spacing: SD.Space.sm) {
-                SDSectionHeader(title: "Your SensorDyme")
+                HStack(spacing: SD.Space.sm) {
+                    HomeGlyph(symbol: "video", tint: SD.Colors.textPrimary, wash: SD.Colors.surfaceRaised,
+                              size: 40, squircle: true)
+                    Text("Your SensorDyme")
+                        .font(SD.Typography.headline)
+                        .foregroundStyle(SD.Colors.textPrimary)
+                        .accessibilityAddTraits(.isHeader)
+                }
 
                 if loading {
-                    HStack {
+                    HStack(spacing: SD.Space.xs) {
                         ProgressView().controlSize(.small)
                         Text("Checking…")
                             .font(SD.Typography.callout)
                             .foregroundStyle(SD.Colors.textSecondary)
                     }
+                    .accessibilityElement(children: .combine)
                 } else if let failure {
                     // Reached over Wi-Fi a moment ago, so this is worth saying
                     // plainly rather than dressing up as a hardware fault.
@@ -39,22 +47,18 @@ struct DeviceReadinessCard: View {
                         .foregroundStyle(SD.Colors.warning)
                         .fixedSize(horizontal: false, vertical: true)
                 } else if let health {
-                    ForEach(rows(from: health), id: \.name) { row in
-                        HStack(spacing: SD.Space.sm) {
-                            Image(systemName: row.healthy ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
-                                .foregroundStyle(row.healthy ? SD.Colors.success : SD.Colors.warning)
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(row.name)
-                                    .font(SD.Typography.body)
-                                    .foregroundStyle(SD.Colors.textPrimary)
-                                if !row.detail.isEmpty {
-                                    Text(row.detail)
-                                        .font(SD.Typography.caption)
-                                        .foregroundStyle(SD.Colors.textTertiary)
-                                        .lineLimit(2)
-                                }
+                    let rows = rows(from: health)
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(rows, id: \.name) { row in
+                            HomeRow(icon: row.healthy ? "checkmark" : "exclamationmark",
+                                    tint: row.healthy ? SD.Colors.success : SD.Colors.warning,
+                                    wash: row.healthy ? SD.Colors.successMuted : SD.Colors.warningMuted,
+                                    title: row.name, detail: row.detail.isEmpty ? nil : row.detail) {
+                                EmptyView()
                             }
-                            Spacer(minLength: 0)
+                            .accessibilityElement(children: .combine)
+                            .accessibilityValue(row.healthy ? "Working" : "Needs attention")
+                            if row.name != rows.last?.name { OrynRowDivider(inset: 32 + SD.Space.sm) }
                         }
                     }
                 }
