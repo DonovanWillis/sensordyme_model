@@ -206,22 +206,17 @@ struct DevicesView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: SD.Space.md) {
                     header
-                        .padding(.bottom, SD.Space.xxs)
+                        .padding(.bottom, SD.Space.xs)
 
                     // Shown whether or not devices are loaded: a failed refresh
                     // leaves stale cards on screen that look perfectly current.
                     if let errorMessage {
                         ConnectionBanner(message: errorMessage, title: errorTitle) { await reload() }
-                            .padding(.bottom, SD.Space.xxs)
                     }
                     if let alertOpenProblem {
                         ConnectionBanner(message: alertOpenProblem, title: "Couldn't open that alert")
-                            .padding(.bottom, SD.Space.xxs)
                     }
 
-                    if !devices.isEmpty {
-                        fleetSummary
-                    }
                     // The backend's view of the same device, so the banner can
                     // tell "switched off" from "not on this Wi-Fi" instead of
                     // blaming the network for both.
@@ -240,25 +235,51 @@ struct DevicesView: View {
                         .buttonStyle(SDPressStyle(scale: 0.985))
                         .accessibilityIdentifier("device.card")
                         .accessibilityHint("Opens the live view and controls")
-                        .padding(.bottom, SD.Space.xs)
                     }
 
                     if !localOnly.isEmpty {
                         LocalDevicesSection(devices: localOnly, caption: localCaption, now: now)
-                            .padding(.bottom, SD.Space.xs)
+                            .padding(.top, SD.Space.xs)
                     }
 
                     if devices.isEmpty && localOnly.isEmpty {
                         emptyOrLoading
+                    } else if !devices.isEmpty {
+                        addAnother
                     }
                 }
                 .padding(.horizontal, SD.Space.md)
-                .padding(.bottom, SD.Space.lg)
+                .padding(.bottom, SD.Space.xl)
             }
     }
 
+    /// The end of the list: one quiet way to add another camera, where a
+    /// person looks for it after the last card.
+    private var addAnother: some View {
+        Button { showClaim = true } label: {
+            HStack(spacing: SD.Space.sm) {
+                HomeGlyph(symbol: "plus", size: 32)
+                Text("Add a device")
+                    .font(SD.Typography.body.weight(.medium))
+                    .foregroundStyle(SD.Colors.accent)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, SD.Space.md)
+            .frame(minHeight: 60)
+            .background(
+                RoundedRectangle(cornerRadius: SD.Radius.lg, style: .continuous)
+                    .strokeBorder(SD.Colors.borderStrong, style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
+            )
+            .contentShape(RoundedRectangle(cornerRadius: SD.Radius.lg, style: .continuous))
+        }
+        .buttonStyle(SDPressStyle(scale: 0.985))
+        .accessibilityIdentifier("devices.addAnother")
+        .padding(.top, SD.Space.xxs)
+    }
+
     private var header: some View {
-        VStack(alignment: .leading, spacing: SD.Space.lg) {
+        VStack(alignment: .leading, spacing: SD.Space.md) {
             HStack(spacing: SD.Space.xs) {
                 OrynNavBrand()
                 Spacer()
@@ -274,12 +295,18 @@ struct DevicesView: View {
             }
             .padding(.top, SD.Space.xs)
 
-            Text("Your Devices")
-                .sdScaledFont(32, relativeTo: .largeTitle, weight: .semibold)
-                .kerning(-0.6)
-                .foregroundStyle(SD.Colors.textPrimary)
-                .accessibilityAddTraits(.isHeader)
-                .accessibilityIdentifier("devices.title")
+            VStack(alignment: .leading, spacing: SD.Space.xxs) {
+                Text("Your Devices")
+                    .sdScaledFont(34, relativeTo: .largeTitle, weight: .bold)
+                    .kerning(-0.6)
+                    .foregroundStyle(SD.Colors.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("devices.title")
+                if !devices.isEmpty {
+                    fleetSummary
+                }
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -287,12 +314,14 @@ struct DevicesView: View {
     private func headerButton(_ icon: String, label: String, id: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: icon)
-                .sdScaledFont(14, relativeTo: .subheadline, weight: .medium)
+                .sdScaledFont(15, relativeTo: .subheadline, weight: .semibold)
                 // Drawn in a fixed frame: past XXXL the glyph would overflow it.
                 .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                .foregroundStyle(SD.Colors.textPrimary)
+                .foregroundStyle(SD.Colors.accent)
                 .frame(width: 38, height: 38)
-                .background(Circle().fill(SD.Colors.surfaceRaised))
+                .background(Circle().fill(SD.Colors.surface))
+                .overlay(Circle().strokeBorder(SD.Colors.border.opacity(0.7), lineWidth: 0.5))
+                .sdElevation(0.5)
                 // The circle stays 38 pt as designed; the target is the 44 pt minimum.
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
@@ -311,21 +340,21 @@ struct DevicesView: View {
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: SD.Space.xxs))
             : AnyLayout(HStackLayout(spacing: SD.Space.xs))
         return layout {
-            Text("\(devices.count) \(devices.count == 1 ? "device" : "devices")")
-                .foregroundStyle(SD.Colors.textSecondary)
-            if !typeSize.isAccessibilitySize {
-                Circle().fill(SD.Colors.textTertiary).frame(width: 3, height: 3).accessibilityHidden(true)
-            }
             HStack(spacing: 6) {
                 Circle()
                     .fill(onlineCount > 0 ? SD.Colors.success : SD.Colors.offline)
-                    .frame(width: 6, height: 6)
+                    .frame(width: 7, height: 7)
                 Text("\(onlineCount) online")
-                    .foregroundStyle(onlineCount > 0 ? SD.Colors.textSecondary : SD.Colors.textTertiary)
+                    .foregroundStyle(onlineCount > 0 ? SD.Colors.textPrimary : SD.Colors.textSecondary)
             }
+            if !typeSize.isAccessibilitySize {
+                Circle().fill(SD.Colors.textTertiary).frame(width: 3, height: 3).accessibilityHidden(true)
+            }
+            Text("\(devices.count) \(devices.count == 1 ? "device" : "devices")")
+                .foregroundStyle(SD.Colors.textSecondary)
             if !typeSize.isAccessibilitySize { Spacer() }
         }
-        .font(SD.Typography.callout.monospacedDigit())
+        .font(SD.Typography.callout.weight(.medium).monospacedDigit())
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
     }
@@ -347,24 +376,22 @@ struct DevicesView: View {
     /// is alarming when you do.
     @ViewBuilder private var emptyOrLoading: some View {
         if !hasLoaded && errorMessage == nil {
-            SDLoadingState(message: "Looking for your devices…")
+            SDCard {
+                SDLoadingState(message: "Looking for your devices…")
+            }
         } else if errorMessage == nil {
-            SDEmptyState(
-                icon: "sensor.tag.radiowaves.forward",
-                title: "No devices yet",
-                message: "Add your SensorDyme with the claim code printed on the card in the box, or connect one over Bluetooth to put it on your Wi-Fi.",
-                actionTitle: "Add device",
-                action: { showClaim = true }
-            )
+            HomeWelcomeCard(onAdd: { showClaim = true }, onBluetooth: { showSetup = true })
         } else if !hasLoaded {
             // The first fetch failed: the banner above says why and retries.
             // Without this the page under it was blank, which reads as "no
             // devices" rather than "not loaded yet".
-            SDEmptyState(
-                icon: "icloud.slash",
-                title: "Your devices aren't loaded",
-                message: "They'll appear here as soon as the server answers. Use Try again above, or pull down to refresh."
-            )
+            SDCard {
+                SDEmptyState(
+                    icon: "icloud.slash",
+                    title: "Your devices aren't loaded",
+                    message: "They'll appear here as soon as the server answers. Use Try again above, or pull down to refresh."
+                )
+            }
         }
     }
 
@@ -431,7 +458,6 @@ struct DevicesView: View {
 
 struct DeviceCard: View {
     let device: Device
-    @Environment(\.dynamicTypeSize) private var typeSize
     var zoomNS: Namespace.ID? = nil
     var zoomEnabled = true
     /// The latest refresh failed: `online` is from an older reply, so the card
@@ -487,38 +513,49 @@ struct DeviceCard: View {
         return Preset.catalog.first(where: { $0.name == base })?.icon ?? "video"
     }
 
+    /// The tile sits 4 pt inside the card, so its corners stay concentric with
+    /// the card's.
+    private static let tileRadius = SD.Radius.lg - SD.Space.xxs
+
     var body: some View {
-        VStack(alignment: .leading, spacing: SD.Space.sm) {
-            Group {
-                if let zoomNS {
-                    preview.sdZoomSource(.device(device.id), in: zoomNS, cornerRadius: SD.Radius.camera,
-                                         enabled: zoomEnabled)
-                } else {
-                    preview
+        SDCard(padding: SD.Space.xxs) {
+            VStack(alignment: .leading, spacing: 0) {
+                Group {
+                    if let zoomNS {
+                        preview.sdZoomSource(.device(device.id), in: zoomNS, cornerRadius: Self.tileRadius,
+                                             enabled: zoomEnabled)
+                    } else {
+                        preview
+                    }
                 }
-            }
-            HStack(alignment: .firstTextBaseline, spacing: SD.Space.sm) {
-                VStack(alignment: .leading, spacing: 3) {
-                    // Wraps instead of truncating: at the largest text sizes a
-                    // one- or two-line limit cut the name off (audit: clipped).
-                    Text(device.name)
-                        .font(SD.Typography.headline)
-                        .foregroundStyle(SD.Colors.textPrimary)
-                        .multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text(subtitle)
-                        .font(SD.Typography.callout)
-                        .foregroundStyle(SD.Colors.textSecondary)
-                        .multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
+                HStack(alignment: .center, spacing: SD.Space.sm) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        // Wraps instead of truncating: at the largest text sizes a
+                        // one- or two-line limit cut the name off (audit: clipped).
+                        Text(device.name)
+                            .font(SD.Typography.headline)
+                            .foregroundStyle(SD.Colors.textPrimary)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(subtitle)
+                            .font(SD.Typography.callout)
+                            .foregroundStyle(SD.Colors.textSecondary)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: SD.Space.xs)
+                    Image(systemName: "chevron.right")
+                        .sdScaledFont(13, relativeTo: .footnote, weight: .semibold)
+                        .foregroundStyle(SD.Colors.textTertiary)
+                        .frame(width: 30, height: 30)
+                        .background(Circle().fill(SD.Colors.surfaceRaised))
+                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                        .accessibilityHidden(true)
                 }
-                Spacer(minLength: SD.Space.xs)
-                Image(systemName: "chevron.right")
-                    .sdScaledFont(13, relativeTo: .footnote, weight: .semibold)
-                    .foregroundStyle(SD.Colors.textSecondary)
-                    .accessibilityHidden(true)
+                .padding(.horizontal, SD.Space.sm)
+                .padding(.top, SD.Space.sm)
+                .padding(.bottom, SD.Space.sm - SD.Space.xxs)
             }
-            .padding(.horizontal, SD.Space.xxs)
         }
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
@@ -529,44 +566,26 @@ struct DeviceCard: View {
     /// frames (privacy by design — frames never leave the LAN), so this is a
     /// representation, not a picture: never a fake snapshot.
     private var preview: some View {
-        ZStack {
+        let shape = RoundedRectangle(cornerRadius: Self.tileRadius, style: .continuous)
+        return ZStack {
             SD.Colors.canvas
-            RadialGradient(colors: [Color.white.opacity(live ? 0.05 : 0.02), .clear],
-                           center: .center, startRadius: 4, endRadius: 240)
+            RadialGradient(colors: [SD.Colors.textPrimary.opacity(live ? 0.08 : 0.03), .clear],
+                           center: .center, startRadius: 4, endRadius: 260)
             Image(systemName: modeIcon)
-                .sdScaledFont(30, relativeTo: .largeTitle, weight: .ultraLight)
+                .sdScaledFont(34, relativeTo: .largeTitle, weight: .thin)
                 .foregroundStyle(live ? SD.Colors.textSecondary : SD.Colors.textTertiary)
                 .accessibilityHidden(true)
-            VStack {
-                // Side by side normally; stacked at accessibility sizes, where the
-                // pill was cut to "ONLI…" beside the wrapping id.
-                (typeSize.isAccessibilitySize
-                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: SD.Space.xs))
-                    : AnyLayout(HStackLayout())) {
-                    SDStatusPill(status: status, text: ConnectionTruth.label(presence))
-                    if !typeSize.isAccessibilitySize { Spacer() }
-                    if let id = device.hardwareId {
-                        // No shrink-to-fit: minimumScaleFactor stops the id following
-                        // the reader's text size (audit: Dynamic Type partially
-                        // unsupported); it wraps at large sizes instead.
-                        Text(id)
-                            .font(SD.Typography.mono)
-                            .foregroundStyle(SD.Colors.textSecondary)
-                            .multilineTextAlignment(.trailing)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                Spacer()
-            }
-            .padding(SD.Space.md)
+            SDStatusPill(status: status, text: ConnectionTruth.label(presence))
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .padding(SD.Space.sm)
         }
-        // A floor, not a fixed height: the pill and id grow with Dynamic Type.
-        .frame(minHeight: 168)
-        .clipShape(RoundedRectangle(cornerRadius: SD.Radius.camera, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: SD.Radius.camera, style: .continuous)
-                .strokeBorder(SD.Colors.plateEdge, lineWidth: 1)
-        )
+        // The tile is video's ground in both themes, so what sits on it takes
+        // the dark values of the tokens (bone on ink), as over footage.
+        .environment(\.colorScheme, .dark)
+        // A floor, not a fixed height: the pill grows with Dynamic Type.
+        .frame(minHeight: 188)
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(SD.Colors.plateEdge, lineWidth: 1))
     }
 }
 

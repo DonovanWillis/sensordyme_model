@@ -24,15 +24,19 @@ struct CustomRulesCard: View {
     let onAskJupiter: () -> Void
 
     var body: some View {
-        // Open layout: the section is its heading and its rows, no box.
+        // The section's title on open space, its rules on one white card.
         VStack(alignment: .leading, spacing: SD.Space.sm) {
-            SDSectionHeader(title: "Custom rules", action: ("Ask Jupiter", onAskJupiter))
-            content
-            if let toggleError {
-                Label(toggleError, systemImage: "exclamationmark.circle.fill")
-                    .font(SD.Typography.caption)
-                    .foregroundStyle(SD.Colors.danger)
-                    .fixedSize(horizontal: false, vertical: true)
+            HomeSectionHeader(title: "Custom rules", actionTitle: "Ask Jupiter", action: onAskJupiter)
+            SDCard {
+                VStack(alignment: .leading, spacing: SD.Space.sm) {
+                    content
+                    if let toggleError {
+                        Label(toggleError, systemImage: "exclamationmark.circle.fill")
+                            .font(SD.Typography.caption)
+                            .foregroundStyle(SD.Colors.danger)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
             }
         }
     }
@@ -50,7 +54,19 @@ struct CustomRulesCard: View {
         case .failed(let message):
             caption("Couldn't load rules: \(message)")
         case .loaded(let rules) where rules.rules.isEmpty:
-            caption("No custom rules. Ask Jupiter to watch for something specific, like a dog on the couch.")
+            HStack(alignment: .center, spacing: SD.Space.sm) {
+                HomeGlyph(symbol: "sparkles", size: 36)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("No custom rules")
+                        .font(SD.Typography.body.weight(.medium))
+                        .foregroundStyle(SD.Colors.textPrimary)
+                    Text("Ask Jupiter to watch for something specific, like a dog on the couch.")
+                        .font(SD.Typography.caption)
+                        .foregroundStyle(SD.Colors.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .accessibilityElement(children: .combine)
         case .loaded(let rules):
             if rules.additive == true {
                 caption("These run alongside the monitoring mode.")
