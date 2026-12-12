@@ -121,7 +121,10 @@ struct HomeActionTile: View {
 
     var body: some View {
         VStack(spacing: SD.Space.xs) {
-            HomeGlyph(symbol: icon, tint: tint, wash: wash, size: 40)
+            // No wash behind the glyph on a tile: the accessibility audit
+            // measured the tile against the pale circle, not the card, and
+            // reported every key as failing contrast.
+            HomeGlyph(symbol: icon, tint: tint, wash: .clear, size: 40)
                 .overlay(alignment: .topTrailing) {
                     if attention {
                         Circle()

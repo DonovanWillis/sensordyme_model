@@ -70,14 +70,14 @@ enum SD {
         static let borderStrong = Color.sdTheme(light: 0xD5D3CE, dark: 0x2B2F32,
                                                 lightHC: 0x75787D, darkHC: 0x7A8086)
         /// A focused field or the selected option.
-        static let borderFocus = Color.sdTheme(light: 0x0B63CE, dark: 0xF2F1ED).opacity(0.55)
+        static let borderFocus = Color.sdTheme(light: 0x0A5BC4, dark: 0xF2F1ED).opacity(0.55)
 
-        /// The interactive colour. Light: ORYN blue (5.7:1 on white, so it can
+        /// The interactive colour. Light: ORYN blue (6.3:1 on white, so it can
         /// be a link's text too). Dark: bone. If it is the strongest colour on
         /// the screen and it isn't a status, you can tap it.
-        static let accent = Color.sdTheme(light: 0x0B63CE, dark: 0xF2F1ED)
+        static let accent = Color.sdTheme(light: 0x0A5BC4, dark: 0xF2F1ED)
         /// A quiet accent wash: a selected chip, an icon's halo.
-        static let accentMuted = Color.sdTheme(light: 0xE8F0FB, dark: 0x202326)
+        static let accentMuted = Color.sdTheme(light: 0xF0F5FD, dark: 0x202326)
 
         /// ORYN signal orange. A brand moment — the live indicator, Jupiter's
         /// mark — not a general-purpose accent.
@@ -86,12 +86,12 @@ enum SD {
         // Status. Deliberately distinct from the accent so "interactive" and
         // "something is happening" can never be confused. The light values are
         // darker so a status word stays readable on white (at least 4.5:1).
-        static let success = Color.sdTheme(light: 0x2E7D3F, dark: 0x8DBF63)
-        static let successMuted = Color.sdTheme(light: 0xE8F3EA, dark: 0x131A10)
-        static let warning = Color.sdTheme(light: 0x9A5B00, dark: 0xE9B949)
-        static let warningMuted = Color.sdTheme(light: 0xFCF2DF, dark: 0x1D180C)
-        static let danger = Color.sdTheme(light: 0xC8312A, dark: 0xE5544B)
-        static let dangerMuted = Color.sdTheme(light: 0xFCEBEA, dark: 0x231110)
+        static let success = Color.sdTheme(light: 0x27713A, dark: 0x8DBF63)
+        static let successMuted = Color.sdTheme(light: 0xEEF6F0, dark: 0x131A10)
+        static let warning = Color.sdTheme(light: 0x8A5100, dark: 0xE9B949)
+        static let warningMuted = Color.sdTheme(light: 0xFDF5E7, dark: 0x1D180C)
+        static let danger = Color.sdTheme(light: 0xB92B24, dark: 0xE5544B)
+        static let dangerMuted = Color.sdTheme(light: 0xFDF1F0, dark: 0x231110)
         static let offline = Color.sdTheme(light: 0x8A8D92, dark: 0x6C7278)
 
         // Over footage. Opaque-ish black plates in both themes, so a label's
@@ -109,7 +109,7 @@ enum SD {
         /// The track of a switch that is on. Light: the accent, as everything
         /// you can set is. Dark: signal — on a bone track the white knob all but
         /// disappeared, so on and off read alike.
-        static let switchOn = Color.sdTheme(light: 0x0B63CE, dark: 0xFF6A2B)
+        static let switchOn = Color.sdTheme(light: 0x0A5BC4, dark: 0xFF6A2B)
 
         /// The soft shadow under a card in the light theme (none in dark,
         /// where a lighter surface does that job).

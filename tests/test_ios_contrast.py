@@ -98,3 +98,12 @@ def test_the_light_accent_and_status_words_are_readable_on_white():
         light = _plain(name)["light"]
         assert _ratio(light, 0xFFFFFF) >= 4.5, f"{name} on white: {_ratio(light, 0xFFFFFF):.2f}:1"
     assert _ratio(_plain("textOnAccent")["light"], _plain("accent")["light"]) >= 4.5
+
+
+def test_light_glyphs_on_their_wash_keep_a_margin_over_aa():
+    # Glyphs sit on their muted wash; the audit samples anti-aliased pixels,
+    # so these keep at least 5.2:1 rather than the bare 4.5:1.
+    for fg, wash in (("accent", "accentMuted"), ("success", "successMuted"),
+                     ("warning", "warningMuted"), ("danger", "dangerMuted")):
+        f, w = _plain(fg)["light"], _plain(wash)["light"]
+        assert _ratio(f, w) >= 5.2, f"{fg} on {wash}: {_ratio(f, w):.2f}:1"

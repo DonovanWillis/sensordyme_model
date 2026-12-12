@@ -236,7 +236,9 @@ struct DeviceDetailView: View {
                                            .init(color: SD.Colors.background.opacity(0.92), location: 0.45),
                                            .init(color: SD.Colors.background, location: 1)],
                                    startPoint: .top, endPoint: .bottom)
-                        .padding(.top, -SD.Space.lg)
+                        // Starts just above the dock, so it never dims the
+                        // device keys sitting over it on first open.
+                        .padding(.top, -SD.Space.xs)
                         .ignoresSafeArea(edges: .bottom)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)

@@ -242,10 +242,10 @@ struct DevicesView: View {
                             .padding(.top, SD.Space.xs)
                     }
 
+                    // Adding another device is the header's + (as in Home):
+                    // a second "Add a device" row at the end duplicated it.
                     if devices.isEmpty && localOnly.isEmpty {
                         emptyOrLoading
-                    } else if !devices.isEmpty {
-                        addAnother
                     }
                 }
                 .padding(.horizontal, SD.Space.md)
@@ -255,34 +255,6 @@ struct DevicesView: View {
 
     /// The end of the list: one quiet way to add another camera, where a
     /// person looks for it after the last card.
-    private var addAnother: some View {
-        Button { showClaim = true } label: {
-            HStack(spacing: SD.Space.sm) {
-                // A glyph that follows every text size (the shared HomeGlyph
-                // holds at XXXL, and this row is read as one element: the
-                // audit reported the whole row as partly unscaled).
-                Image(systemName: "plus")
-                    .font(SD.Typography.body.weight(.semibold))
-                    .foregroundStyle(SD.Colors.accent)
-                    .padding(SD.Space.xs)
-                    .background(Circle().fill(SD.Colors.accentMuted))
-                    .accessibilityHidden(true)
-                Text("Add a device")
-                    .font(SD.Typography.body.weight(.medium))
-                    .foregroundStyle(SD.Colors.textPrimary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, SD.Space.md)
-            .frame(minHeight: 60)
-            .homeCardSurface(lift: 0.5)
-            .contentShape(RoundedRectangle(cornerRadius: SD.Radius.lg, style: .continuous))
-        }
-        .buttonStyle(SDPressStyle(scale: 0.985))
-        .accessibilityIdentifier("devices.addAnother")
-        .padding(.top, SD.Space.xxs)
-    }
-
     private var header: some View {
         VStack(alignment: .leading, spacing: SD.Space.md) {
             HStack(spacing: SD.Space.xs) {
@@ -320,14 +292,16 @@ struct DevicesView: View {
         Button(action: action) {
             Image(systemName: icon)
                 .sdScaledFont(15, relativeTo: .subheadline, weight: .semibold)
-                // Drawn in a fixed frame: past XXXL the glyph would overflow it.
-                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 .foregroundStyle(SD.Colors.accent)
-                .frame(width: 38, height: 38)
+                // The glyph follows every text size and the circle grows
+                // around it (38 pt at the default size). A capped glyph made
+                // the accessibility audit report the button as partly unscaled.
+                .padding(SD.Space.sm - 1)
+                .frame(minWidth: 38, minHeight: 38)
                 .background(Circle().fill(SD.Colors.surface).sdElevation(0.5))
                 .overlay(Circle().strokeBorder(SD.Colors.border.opacity(0.7), lineWidth: 0.5))
-                // The circle stays 38 pt as designed; the target is the 44 pt minimum.
-                .frame(width: 44, height: 44)
+                // The target is at least the 44 pt minimum.
+                .frame(minWidth: 44, minHeight: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(SDPressStyle(scale: 0.92))

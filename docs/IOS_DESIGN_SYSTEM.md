@@ -87,14 +87,16 @@ checks both themes. Contrast below is on each theme's page.
 | `textSecondary` | `#55585E` (6.5:1) | `#B6BABE` (10.2:1) | body, details |
 | `textTertiary` | `#676A70` (5.0:1) | `#8F959B` (6.4:1) | captions, metadata |
 | `textDisabled` | `#9A9DA2` | `#6C7278` | placeholders only |
-| `accent` | `#0B63CE` ORYN blue (5.7:1 on white) | bone | the one interactive colour |
-| `accentMuted` | `#E8F0FB` | `#202326` | selected chip, icon halo |
+| `accent` | `#0A5BC4` ORYN blue (6.3:1 on white) | bone | the one interactive colour |
+| `accentMuted` | `#F0F5FD` | `#202326` | selected chip, icon halo |
 | `signal` | `#FF6A2B` | `#FF6A2B` | ORYN/Jupiter brand moment, LIVE dot |
-| `success` | `#2E7D3F` | `#8DBF63` | device-confirmed ready / working only |
-| `warning` | `#9A5B00` | `#E9B949` | starting, degraded, stale, waiting |
-| `danger` | `#C8312A` | `#E5544B` | failed, refused, critical alert |
+| `success` | `#27713A` | `#8DBF63` | device-confirmed ready / working only |
+| `warning` | `#8A5100` | `#E9B949` | starting, degraded, stale, waiting |
+| `danger` | `#B92B24` | `#E5544B` | failed, refused, critical alert |
 | `offline` | `#8A8D92` | `#6C7278` | offline, stopped, unknown |
 | `switchOn` | accent blue | signal | a switch that is on |
+
+Status and accent glyphs sit on their own muted wash (`accentMuted`, `successMuted`, …) at 5.4:1 or more in light: the accessibility audit measures rendered pixels, and anti-aliased symbol edges lose a little contrast, so 4.5:1 on paper is not enough.
 | `shadow` | ink 7 % | (near none) | a card's lift in light |
 | `plate` / `plateStrong` | black 60 % / 70 % | same | label and control plates over video |
 
