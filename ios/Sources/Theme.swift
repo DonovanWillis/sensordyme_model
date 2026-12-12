@@ -405,15 +405,18 @@ struct SDCard<Content: View>: View {
         content
             .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
+            // The shadow belongs to the card's shape, never its content: a
+            // shadow on the whole view haloed every line of text (blurred type,
+            // and the accessibility audit counted the halos as failing contrast).
             .background(
                 RoundedRectangle(cornerRadius: SD.Radius.lg, style: .continuous)
                     .fill(raised ? SD.Colors.surfaceRaised : SD.Colors.surface)
+                    .modifier(SD.Elevation(strength: raised ? 0 : 1))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: SD.Radius.lg, style: .continuous)
                     .strokeBorder(SD.Colors.border.opacity(raised ? 0 : 0.7), lineWidth: 0.5)
             )
-            .modifier(SD.Elevation(strength: raised ? 0 : 1))
     }
 }
 
@@ -854,16 +857,16 @@ struct SDFloatingSurface<S: Shape>: ViewModifier {
                 .overlay(shape.stroke(SD.Colors.borderStrong, lineWidth: 1))
         } else if #available(iOS 26.0, *) {
             content
-                .background(shape.fill(SD.Colors.background.opacity(0.55)))
+                .background(shape.fill(SD.Colors.background.opacity(0.55))
+                    .shadow(color: SD.Colors.shadow.opacity(shadow ? 2 : 0), radius: 24, y: 8))
                 .glassEffect(.regular, in: shape)
-                .shadow(color: SD.Colors.shadow.opacity(shadow ? 2 : 0), radius: 24, y: 8)
         } else {
             content
                 .background(shape.fill(SD.Colors.field.opacity(0.72)))
                 .background(.ultraThinMaterial, in: shape)
-                // One highlight hairline, brighter at the top, reads as a lit edge.
+                .background(shape.fill(SD.Colors.surface)
+                    .shadow(color: SD.Colors.shadow.opacity(shadow ? 2 : 0), radius: 24, y: 8))
                 .overlay(shape.stroke(SD.Colors.border, lineWidth: 0.5))
-                .shadow(color: SD.Colors.shadow.opacity(shadow ? 2 : 0), radius: 24, y: 8)
         }
     }
 }
