@@ -22,11 +22,6 @@ ALLOWED = {
     "OrynBrand.swift": 1,
     # A spinner glyph whose size is the caller's parameter.
     "ProgressIndicator.swift": 2,
-    # A 5 pt decorative separator dot.
-    "EventDetailView.swift": 1,
-    # The 90 pt camera-placeholder glyph: decorative, and already larger than
-    # any text size it would sit beside.
-    "FeedViews.swift": 1,
 }
 
 FIXED = re.compile(r"\.system\(size:")

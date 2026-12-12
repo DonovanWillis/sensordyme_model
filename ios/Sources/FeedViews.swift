@@ -45,108 +45,138 @@ struct FeedCard: View {
     }
 }
 
-// MARK: - Simulated demo feed: stylized viewport with scan motion and detection chips.
+// MARK: - Simulated demo feed: a quiet stylised scene, honestly labelled.
 
+/// The demo's picture. Nothing here comes from a camera, and it says so on
+/// the picture itself ("Simulated"). A silhouette for the mode's subject, and
+/// one detection box drifting the way a tracker's does, labelled the way the
+/// AI view labels a real one -- no sweeping scan line, no grid: a security
+/// product's picture should look calm.
 struct SimulatedFeedView: View {
     let preset: String
     let alert: Bool
+    /// The "Simulated" label on the picture. Off where the screen says it in
+    /// its own chrome (the full-screen camera's top bar).
+    var showsBadge = true
 
-    private var sceneIcon: String {
+    /// The scene's symbol and its subject's tag, by mode.
+    static func scene(_ preset: String) -> (icon: String, subject: String) {
         switch Preset.split(preset).base {
-        case "baby_monitoring": "figure.child"
-        case "elderly_monitoring": "figure.walk"
-        case "security_monitoring": "door.left.hand.open"
-        default: "car.side.fill"
+        case "baby_monitoring": ("figure.child", "Baby")
+        case "elderly_monitoring": ("figure.walk", "Person")
+        case "security_monitoring": ("door.left.hand.open", "Person")
+        default: ("car.side.fill", "Driver")
         }
     }
 
-    /// The placeholder breathes and scans; under Reduce Motion it holds still.
+    /// The scene at time `t` (a snapshot of the demo renders this).
+    static func frame(preset: String, alert: Bool, showsBadge: Bool = true, t: Double) -> SimulatedFeedFrame {
+        let scene = scene(preset)
+        return SimulatedFeedFrame(sceneIcon: scene.icon, subject: scene.subject, alert: alert,
+                                  showsBadge: showsBadge, t: t)
+    }
+
+    /// The scene drifts; under Reduce Motion it holds still.
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1 / 15,
                                 paused: !MotionPolicy.animates(true, reduceMotion: reduceMotion))) { context in
-            let t = context.date.timeIntervalSinceReferenceDate
-            ZStack {
-                SD.Colors.canvas
-
-                // subject silhouette with gentle "breathing" motion
-                Image(systemName: sceneIcon)
-                    .font(.system(size: 90))
-                    .foregroundStyle(.white.opacity(0.16))
-                    .scaleEffect(1 + 0.02 * sin(t * 1.4))
-                    .offset(x: 12 * sin(t * 0.35), y: 8)
-
-                // tracking box drifting like a live detector. Amber while
-                // alerting, never alarm red: the picture is not an alarm.
-                RoundedRectangle(cornerRadius: 4)
-                    .strokeBorder(alert ? SD.Colors.warning : SD.Colors.textPrimary.opacity(0.7), lineWidth: 1.5)
-                    .frame(width: 130, height: 150)
-                    .offset(x: 12 * sin(t * 0.35), y: 4 + 4 * sin(t * 0.9))
-
-                // sweeping scan line
-                LinearGradient(colors: [.clear, SD.Colors.textPrimary.opacity(0.12), .clear],
-                               startPoint: .top, endPoint: .bottom)
-                    .frame(height: 46)
-                    .offset(y: CGFloat(((t * 40).truncatingRemainder(dividingBy: 300)) - 150))
-                    .blendMode(.screen)
-
-                VStack {
-                    HStack {
-                        // Not "LIVE": nothing here comes from a camera (M8.3 --
-                        // the word is reserved for verified, advancing video).
-                        FeedStatusBadge(text: "SIMULATED")
-                        Spacer()
-                        FeedTag(text: Preset.title(for: preset))
-                    }
-                    Spacer()
-                    HStack {
-                        FeedTag(text: "Demo · simulated feed")
-                        Spacer()
-                    }
-                }
-                .padding(12)
-            }
+            Self.frame(preset: preset, alert: alert, showsBadge: showsBadge,
+                       t: context.date.timeIntervalSinceReferenceDate)
         }
     }
 }
 
-/// ORYN's live indicator: a signal-orange dot and "LIVE" on a dark plate.
+/// One frame of the simulated scene at time `t`: what is on screen, and what
+/// a snapshot of the demo captures.
+struct SimulatedFeedFrame: View {
+    let sceneIcon: String
+    let subject: String
+    let alert: Bool
+    var showsBadge = true
+    let t: Double
+
+    var body: some View {
+        GeometryReader { proxy in
+            let side = min(proxy.size.width, proxy.size.height)
+            ZStack {
+                SD.Colors.canvas
+                // The subject's silhouette: a scene, not footage.
+                Image(systemName: sceneIcon)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: side * 0.42)
+                    .foregroundStyle(SD.Colors.textPrimary.opacity(0.14))
+                    .scaleEffect(1 + 0.015 * sin(t * 1.4))
+                    .offset(x: side * 0.04 * sin(t * 0.35), y: side * 0.04)
+                // The tracker's box and its tag. Amber while alerting, never
+                // alarm red: the picture is not an alarm.
+                let box = CGSize(width: side * 0.5, height: side * 0.56)
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(alert ? SD.Colors.warning : SD.Colors.textPrimary.opacity(0.75), lineWidth: 1.4)
+                    .frame(width: box.width, height: box.height)
+                    .overlay(alignment: .topLeading) {
+                        Text(subject)
+                            .font(SD.Typography.caption.weight(.semibold))
+                            .foregroundStyle(alert ? SD.Colors.warning : SD.Colors.textPrimary.opacity(0.9))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(SD.Colors.plate))
+                            .fixedSize()
+                            .offset(y: -22)
+                    }
+                    .offset(x: side * 0.04 * sin(t * 0.35), y: side * 0.02 + 3 * sin(t * 0.9))
+            }
+            .overlay(alignment: .topLeading) {
+                if showsBadge {
+                // Not "Live": nothing here comes from a camera (M8.3 -- the
+                // word is reserved for verified, advancing video).
+                FeedStatusBadge(text: "Simulated", dot: SD.Colors.warning)
+                    .padding(SD.Space.sm)
+                }
+            }
+            .clipped()
+        }
+        // Drawn on the black canvas in both themes: the dark values of the tokens.
+        .environment(\.colorScheme, .dark)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Simulated demo picture, not from a camera")
+    }
+}
+
+/// ORYN's live indicator: a signal-orange dot and "Live" on a dark plate.
 /// Orange rather than red, so "live" can never be mistaken for "alert".
 struct FeedLiveBadge: View {
     var body: some View {
         HStack(spacing: 6) {
-            Circle().fill(SD.Colors.signal).frame(width: 6, height: 6)
-            Text("LIVE")
-                .sdEyebrowFont()
-                .kerning(1.2)
+            Circle().fill(SD.Colors.signal).frame(width: 7, height: 7)
+            Text("Live")
+                .font(SD.Typography.caption.weight(.semibold))
                 .foregroundStyle(SD.Colors.textPrimary)
+                .fixedSize()
         }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 5)
-        .background(Capsule().fill(SD.Colors.plate))
-        .overlay(Capsule().strokeBorder(SD.Colors.plateEdge, lineWidth: 1))
+        .modifier(FeedPlate())
+        .environment(\.colorScheme, .dark)
     }
 }
 
 /// The not-live counterpart of FeedLiveBadge: same plate, a steel dot, the
-/// state in words ("NO NEW FRAMES"). Never orange: orange means live.
+/// state in words ("No new frames"). Never orange: orange means live.
 struct FeedStatusBadge: View {
     let text: String
+    var dot: Color = SD.Colors.offline
 
     var body: some View {
         HStack(spacing: 6) {
-            Circle().fill(SD.Colors.textTertiary).frame(width: 6, height: 6)
-            Text(text)
-                .sdEyebrowFont()
-                .kerning(1.2)
+            Circle().fill(dot).frame(width: 7, height: 7)
+            Text(FeedPlate.sentence(text))
+                .font(SD.Typography.caption.weight(.semibold))
                 .foregroundStyle(SD.Colors.textPrimary)
-                .lineLimit(1)
+                .fixedSize()
         }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 5)
-        .background(Capsule().fill(SD.Colors.plate))
-        .overlay(Capsule().strokeBorder(SD.Colors.plateEdge, lineWidth: 1))
+        .modifier(FeedPlate())
+        .environment(\.colorScheme, .dark)
     }
 }
 
@@ -155,15 +185,31 @@ struct FeedTag: View {
     let text: String
 
     var body: some View {
-        Text(text.uppercased())
-            .sdEyebrowFont()
-            .tracking(1)
+        Text(FeedPlate.sentence(text))
+            .font(SD.Typography.caption.weight(.medium))
             .foregroundStyle(SD.Colors.textSecondary)
-            .lineLimit(1)
-            .padding(.horizontal, 9)
+            .fixedSize()
+            .modifier(FeedPlate())
+            .environment(\.colorScheme, .dark)
+    }
+}
+
+/// The capsule every label over footage sits on: opaque-ish black, so its
+/// contrast never depends on the picture (design system §3).
+struct FeedPlate: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .padding(.horizontal, 10)
             .padding(.vertical, 5)
             .background(Capsule().fill(SD.Colors.plate))
             .overlay(Capsule().strokeBorder(SD.Colors.plateEdge, lineWidth: 1))
+    }
+
+    /// "NO NEW FRAMES" -> "No new frames": labels over footage are sentence case.
+    static func sentence(_ text: String) -> String {
+        guard text == text.uppercased() else { return text }
+        let lower = text.lowercased()
+        return lower.prefix(1).uppercased() + lower.dropFirst()
     }
 }
 
@@ -437,6 +483,9 @@ struct MJPEGFrame: View {
                 }
             }
         }
+        // Over the black canvas in both themes: the tokens' dark values, so a
+        // label or a box never draws ink on black in the light theme.
+        .environment(\.colorScheme, .dark)
         .preference(
             key: FeedAspectRatioKey.self,
             value: reader.image.flatMap { $0.size.height > 0 ? $0.size.width / $0.size.height : nil }

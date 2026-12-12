@@ -22,44 +22,77 @@ struct EventHistoryView: View {
     @State private var reloadGuard = LatestRequestGuard()
     @State private var localNotes: [String: String] = [:]
 
-    enum Filter: String, CaseIterable, Identifiable {
+    /// All and Alerts, then a filter per kind of event: People, Falls and
+    /// Motion always, and any other kind the loaded history holds (Driving,
+    /// Baby, Device, Other), from each event's own type.
+    enum Filter: Hashable, Identifiable {
         case all, alerts
-        var id: String { rawValue }
-        var title: String { self == .all ? "All" : "Alerts" }
-    }
+        case kind(EventCategory)
 
-    /// "Alerts" uses the same test the device screen and the notification layer
-    /// use, so the three can never disagree about what counted as an alert.
-    private var visible: [EventItem] {
-        switch filter {
-        case .all: events
-        case .alerts: events.filter { $0.isCritical || $0.isConfigured }
+        var id: String {
+            switch self {
+            case .all: "all"
+            case .alerts: "alerts"
+            case .kind(let category): category.rawValue
+            }
+        }
+
+        var title: String {
+            switch self {
+            case .all: "All"
+            case .alerts: "Alerts"
+            case .kind(let category): category.title
+            }
+        }
+
+        var symbol: String? {
+            switch self {
+            case .all: nil
+            case .alerts: "bell.fill"
+            case .kind(let category): category.symbol
+            }
+        }
+
+        func includes(_ event: EventItem) -> Bool {
+            switch self {
+            case .all: true
+            // "Alerts" uses the same test the device screen and the notification
+            // layer use, so the three can never disagree about what counted.
+            case .alerts: event.isCritical || event.isConfigured
+            case .kind(let category): EventCategory(type: event.type) == category
+            }
         }
     }
 
+    private var filters: [Filter] {
+        let present = Set(events.map { EventCategory(type: $0.type) })
+        let kinds = EventCategory.allCases.filter { EventCategory.core.contains($0) || present.contains($0) }
+        return [.all, .alerts] + kinds.map { .kind($0) }
+    }
+
+    private var visible: [EventItem] { events.filter(filter.includes) }
+
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: SD.Space.lg) {
+            VStack(alignment: .leading, spacing: SD.Space.md) {
                 if let errorMessage {
                     ConnectionBanner(message: errorMessage) { await reload() }
                 }
 
-                // The shape of today, on open space: when things happened and
-                // how serious they were. Each mark opens its event.
+                // The shape of today: when things happened and how much they
+                // mattered. A tap on an hour opens its newest event.
                 if !events.isEmpty {
                     EventTimeline(events: events) { selectedEvent = $0 }
                 }
 
-                Picker("Show", selection: $filter) {
-                    ForEach(Filter.allCases) { Text($0.title).tag($0) }
-                }
-                .pickerStyle(.segmented)
+                filterBar
 
                 list
             }
             .padding(.horizontal, SD.Space.md)
             .padding(.top, SD.Space.xs)
             .padding(.bottom, SD.Space.xl)
+            .sdAnimation(SD.Motion.standard, value: filter)
         }
         .orynScreen()
         .navigationTitle("Event history")
@@ -74,21 +107,58 @@ struct EventHistoryView: View {
         }
     }
 
+    /// One row of chips, scrolling sideways to the screen's edges.
+    private var filterBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: SD.Space.xs) {
+                ForEach(filters) { option in
+                    SDFilterChip(title: option.title, symbol: option.symbol,
+                                 count: option == .all ? nil : events.filter(option.includes).count,
+                                 selected: filter == option) {
+                        filter = option
+                    }
+                    .accessibilityIdentifier("history.filter.\(option.id)")
+                }
+            }
+            .padding(.horizontal, SD.Space.md)
+        }
+        .padding(.horizontal, -SD.Space.md)
+    }
+
     @ViewBuilder private var list: some View {
         if visible.isEmpty {
             if !hasLoaded && events.isEmpty {
                 SDLoadingState(message: "Loading events…")
             } else {
                 SDEmptyState(
-                    icon: filter == .alerts ? "bell.slash" : "clock",
-                    title: filter == .alerts ? "No alerts" : "Nothing to report",
-                    message: "Events appear here as soon as \(device.name) sees something worth telling you about."
+                    icon: emptyIcon,
+                    title: emptyTitle,
+                    message: events.isEmpty || filter == .all
+                        ? "Events appear here as soon as \(device.name) sees something worth telling you about."
+                        : "Nothing of this kind in the loaded history. Choose All to see everything."
                 )
+                .background(RoundedRectangle(cornerRadius: SD.Radius.lg, style: .continuous).fill(SD.Colors.surface))
             }
         } else {
-            // A chronological flow grouped by day; a row opens in place and
-            // leads to "why this happened".
+            // A chronological flow grouped by day; a row opens the event and
+            // "why this happened".
             ActivityTimeline(events: visible, notes: localNotes) { selectedEvent = $0 }
+        }
+    }
+
+    private var emptyIcon: String {
+        switch filter {
+        case .all: "clock"
+        case .alerts: "bell.slash"
+        case .kind(let category): category.symbol
+        }
+    }
+
+    private var emptyTitle: String {
+        switch filter {
+        case .all: "Nothing to report"
+        case .alerts: "No alerts"
+        case .kind(let category): category.emptyTitle
         }
     }
 

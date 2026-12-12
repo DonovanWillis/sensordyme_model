@@ -25,77 +25,59 @@ struct SurroundingDetections: View {
     private let windowAfter: TimeInterval = 60
 
     var body: some View {
-        SDCard {
-            VStack(alignment: .leading, spacing: SD.Space.sm) {
-                Button {
-                    sdWithAnimation(SD.Motion.standard) { expanded.toggle() }
-                } label: {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text("What else was detected")
-                                .font(SD.Typography.label)
-                                .foregroundStyle(SD.Colors.textPrimary)
-                            Text(summary)
-                                .font(SD.Typography.caption)
-                                .foregroundStyle(SD.Colors.textTertiary)
-                        }
-                        Spacer()
-                        Image(systemName: expanded ? "chevron.up" : "chevron.down")
-                            .font(SD.Typography.caption)
-                            .foregroundStyle(SD.Colors.textTertiary)
-                    }
-                }
-                .buttonStyle(SDRowButtonStyle(minHeight: 44))
-
-                if expanded {
+        SDCard(padding: SD.Space.md) {
+            SDDisclosure(title: "What else was detected", subtitle: summary,
+                         identifier: "eventDetail.surrounding", expanded: $expanded) {
+                VStack(alignment: .leading, spacing: 0) {
                     if nearby.isEmpty {
                         Text("Nothing else was recorded around this time.")
-                            .font(SD.Typography.caption)
+                            .font(SD.Typography.callout)
                             .foregroundStyle(SD.Colors.textTertiary)
                     } else {
-                        ForEach(nearby) { item in
-                            row(for: item)
+                        ForEach(Array(nearby.enumerated()), id: \.element.id) { index, item in
+                            row(for: item, isLast: index == nearby.count - 1)
                         }
                         Text("Only the highlighted alert sent a notification. "
                              + "The rest were recorded but not interrupted for.")
                             .font(SD.Typography.caption)
                             .foregroundStyle(SD.Colors.textTertiary)
                             .fixedSize(horizontal: false, vertical: true)
-                            .padding(.top, SD.Space.xxs)
+                            .padding(.top, SD.Space.sm)
                     }
                 }
             }
         }
     }
 
-    private func row(for item: EventItem) -> some View {
-        let isTheAlert = item.eventID == alert.eventID
+    /// A small spine: the time, a marker in the event's importance colour, and
+    /// the title; the alert itself in weight.
+    private func row(for item: EventItem, isLast: Bool) -> some View {
+        let isTheAlert = item.id == alert.id
+        let importance = EventImportance(item)
         return HStack(alignment: .top, spacing: SD.Space.sm) {
             Text(item.date.map(Self.clock.string(from:)) ?? "—")
                 .font(SD.Typography.caption.monospacedDigit())
                 .foregroundStyle(SD.Colors.textTertiary)
-                .frame(width: 66, alignment: .leading)
-
-            Circle()
-                .fill(colour(for: item))
-                .frame(width: 7, height: 7)
-                .padding(.top, 5)
-
+                .fixedSize()
+            VStack(spacing: 0) {
+                Circle()
+                    .fill(importance == .routine || importance == .experimental
+                          ? SD.Colors.textTertiary : importance.tint)
+                    .frame(width: isTheAlert ? 10 : 7, height: isTheAlert ? 10 : 7)
+                    .frame(width: 12, height: 16)
+                if !isLast {
+                    Rectangle().fill(SD.Colors.border).frame(width: 1).frame(maxHeight: .infinity)
+                }
+            }
+            .accessibilityHidden(true)
             Text(item.title)
-                .font(isTheAlert ? SD.Typography.label : SD.Typography.caption)
+                .font(isTheAlert ? SD.Typography.label.weight(.semibold) : SD.Typography.callout)
                 .foregroundStyle(isTheAlert ? SD.Colors.textPrimary : SD.Colors.textSecondary)
-
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.bottom, isLast ? 0 : SD.Space.sm)
             Spacer(minLength: 0)
         }
-        .padding(.vertical, 1)
-    }
-
-    private func colour(for item: EventItem) -> Color {
-        switch item.severityStatus {
-        case .alert: SD.Colors.danger
-        case .warning: SD.Colors.warning
-        default: SD.Colors.textTertiary
-        }
+        .accessibilityElement(children: .combine)
     }
 
     /// Events either side of the alert, oldest first.
@@ -112,7 +94,7 @@ struct SurroundingDetections: View {
 
     private var summary: String {
         let count = nearby.count
-        guard count > 1 else { return "Tap to see the timeline" }
+        guard count > 1 else { return "Nothing else in the minute around it" }
         let others = count - 1
         return others == 1
             ? "1 other detection around this time"

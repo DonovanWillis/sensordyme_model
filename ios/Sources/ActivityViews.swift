@@ -2,43 +2,15 @@ import SwiftUI
 
 // MARK: - Activity
 //
-// Events as a chronological flow: a hairline spine, a small marker whose shape
-// AND colour say how serious it was, the time in monospaced digits, and the
-// device's own words. Critical alerts stand out by weight and marker, not by
-// turning the list red or moving.
+// Events as a calm, chronological list: a tile whose symbol says what kind of
+// event it was and whose colour says how much it mattered, the title, one
+// plain sentence, and the time. An alert stands apart by its tile, its weight
+// and the word "Alert" -- never by turning the list red or moving. The
+// device's raw signal line is evidence, kept for the detail sheet.
 
-/// How an event is marked: the severity the notification layer uses
-/// (`EventItem.severityStatus`), as a word, a symbol-free shape and a colour.
-struct EventSeverityStyle {
-    let word: String
-    let color: Color
-    /// Filled for anything that alerted; a ring for a plain event.
-    let filled: Bool
-    let size: CGFloat
-    let emphasised: Bool
-
-    init(_ event: EventItem) {
-        // An experimental observation (M8.4): a quiet ring with its own word,
-        // never an alert's colour or weight.
-        if event.isExperimental {
-            word = "Experimental"; color = SD.Colors.textTertiary; filled = false; size = 8; emphasised = false
-            return
-        }
-        switch event.severityStatus {
-        case .alert:
-            word = "Urgent"; color = SD.Colors.danger; filled = true; size = 10; emphasised = true
-        case .warning:
-            // "Warning", as the event sheet says it (M8.4): a soft event is not
-            // counted or filtered as an alert anywhere, so "Alert" disagreed.
-            word = "Warning"; color = SD.Colors.warning; filled = true; size = 8; emphasised = false
-        default:
-            word = "Event"; color = SD.Colors.textTertiary; filled = false; size = 8; emphasised = false
-        }
-    }
-}
-
-/// One event on the timeline. Tapping it opens the details in place: the
-/// device's signals, what produced it, and the way to "Why did this fire".
+/// One event row. In Activity a tap opens the event; on the device screen's
+/// short list it opens the details in place (the device's signals, the alert
+/// output) with the way to "Why this happened".
 struct TimelineRow: View {
     let event: EventItem
     var isLast = false
@@ -51,113 +23,112 @@ struct TimelineRow: View {
     var identifier = "event.row"
     /// M12: a line for a row read from the camera itself ("Not yet backed up").
     var note: String? = nil
+    /// Draw the separator under the row (not under the last).
+    var separator = true
     var onToggle: () -> Void
     var onExplain: () -> Void
 
-    private var style: EventSeverityStyle { EventSeverityStyle(event) }
+    private var importance: EventImportance { EventImportance(event) }
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        HStack(alignment: .top, spacing: SD.Space.sm) {
-            spine
-            VStack(alignment: .leading, spacing: SD.Space.xs) {
-                Button(action: onToggle) { header }
-                    .buttonStyle(SDUndimmedButtonStyle())
-                    // The marker's colour and shape are the severity; say it.
-                    .accessibilityLabel(EventAccessibility.label(
-                        title: event.title, severity: event.isExperimental ? "experimental" : event.severity,
-                        signals: event.signals,
-                        when: event.date.map { Self.spokenAge.localizedString(for: $0, relativeTo: .now) }))
-                    .accessibilityValue(event.isSimulated ? "Simulated" : "")
-                    .accessibilityHint(expanded ? "Hides the details" : "Shows the details")
-                    .accessibilityAddTraits(expanded ? .isSelected : [])
-                    .accessibilityIdentifier(identifier)
-                if let note {
-                    Label(note, systemImage: "externaldrive")
-                        .font(SD.Typography.caption)
-                        .foregroundStyle(SD.Colors.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityIdentifier("event.sync")
-                }
-                if expanded { details }
+        VStack(alignment: .leading, spacing: 0) {
+            Button(action: onToggle) { header }
+                .buttonStyle(SDUndimmedButtonStyle())
+                // The tile's colour and the word are the severity; say it. The
+                // plain sentence stands in for the device's raw signal line.
+                .accessibilityLabel(EventAccessibility.label(
+                    title: event.title, severity: event.isExperimental ? "experimental" : event.severity,
+                    signals: EventWords.summary(event),
+                    when: event.date.map { Self.spokenAge.localizedString(for: $0, relativeTo: .now) }))
+                .accessibilityValue(event.isSimulated ? "Simulated" : "")
+                .accessibilityHint(expanded ? "Hides the details" : "Shows the details")
+                .accessibilityAddTraits(expanded ? .isSelected : [])
+                .accessibilityIdentifier(identifier)
+            if expanded {
+                details
+                    .padding(.leading, typeSize.isAccessibilitySize ? 0 : 40 + SD.Space.sm)
+                    .padding(.bottom, SD.Space.sm)
             }
-            .padding(.bottom, isLast ? 0 : SD.Space.md)
-        }
-    }
-
-    private var spine: some View {
-        VStack(spacing: 0) {
-            ZStack {
-                if style.filled {
-                    Circle().fill(style.color).frame(width: style.size, height: style.size)
-                } else {
-                    Circle().strokeBorder(style.color, lineWidth: 1.5).frame(width: style.size, height: style.size)
-                }
-                if style.emphasised {
-                    Circle().strokeBorder(style.color.opacity(0.35), lineWidth: 1).frame(width: 18, height: 18)
-                }
-            }
-            .frame(width: 18, height: 22)
-            if !isLast {
-                Rectangle().fill(SD.Colors.border).frame(width: 1).frame(maxHeight: .infinity)
+            if !isLast && separator {
+                Rectangle()
+                    .fill(SD.Colors.border)
+                    .frame(height: 0.5)
+                    .padding(.leading, typeSize.isAccessibilitySize ? 0 : 40 + SD.Space.sm)
+                    .accessibilityHidden(true)
             }
         }
-        .accessibilityHidden(true)
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            // The time beside the title, or under it at accessibility sizes,
-            // where beside it broke the title mid-word ("Drows-iness", M8.4).
-            if typeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 2) {
-                    titleText
-                    timeText
-                }
-            } else {
-                HStack(alignment: .firstTextBaseline, spacing: SD.Space.xs) {
-                    titleText
-                    Spacer(minLength: SD.Space.xs)
-                    timeText
-                }
-            }
-            // The badges on one line (stacked when they don't fit), and the
-            // device's own words on their own line under them (M8.4). In one
-            // row, a wrapping signals line squeezed "Urgent" until the two
-            // overlapped.
-            // A list at accessibility sizes, so no word is squeezed or clipped
-            // (the M8.4 audit flagged fixed-size words in a measured row).
-            if hasBadges {
+        // At accessibility sizes the tile sits above the words, so the title
+        // keeps the full width (beside it, "Drowsiness" broke mid-word).
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: SD.Space.xs))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: SD.Space.sm))
+        return layout {
+            EventIconTile(event: event, size: 40)
+            VStack(alignment: .leading, spacing: 3) {
                 if typeSize.isAccessibilitySize {
-                    VStack(alignment: .leading, spacing: 2) { badges }
+                    titleText
                 } else {
-                    HStack(spacing: SD.Space.xs) { badges }
+                    HStack(alignment: .firstTextBaseline, spacing: SD.Space.xs) {
+                        titleText
+                        Spacer(minLength: SD.Space.xs)
+                        timeText
+                    }
                 }
-            }
-            if let meaning = event.meaning {
-                // M13: what this kind of event is, before the device's words.
-                Text(meaning)
-                    .font(SD.Typography.caption)
-                    .foregroundStyle(SD.Colors.textPrimary.opacity(0.85))
-                    .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if let signals = event.signals, !signals.isEmpty {
-                // Wraps in full: two lines clipped the device's reason (audit).
-                Text(signals)
-                    .font(SD.Typography.caption)
+                Text(EventWords.summary(event))
+                    .font(SD.Typography.callout)
                     .foregroundStyle(SD.Colors.textSecondary)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
+                if typeSize.isAccessibilitySize {
+                    metaLine
+                } else if hasTags {
+                    HStack(spacing: SD.Space.xs) { tags }
+                }
+                if let note {
+                    Label(note, systemImage: "externaldrive")
+                        .font(SD.Typography.caption)
+                        .foregroundStyle(SD.Colors.textTertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("event.sync")
+                }
             }
         }
+        .padding(.vertical, SD.Space.sm)
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         .contentShape(Rectangle())
     }
 
+    /// At accessibility sizes: "7:21 PM · Alert · Simulated" as one line of
+    /// text that wraps between words, rather than a line per word.
+    private var metaLine: some View {
+        var parts: [Text] = []
+        if let date = event.date {
+            parts.append(Text(relativeTime
+                              ? date.formatted(.relative(presentation: .numeric, unitsStyle: .abbreviated))
+                              : date.formatted(date: .omitted, time: .shortened)))
+        }
+        if let word = importance.word {
+            parts.append(Text(word).fontWeight(.semibold)
+                .foregroundColor(importance == .experimental ? SD.Colors.textSecondary : importance.tint))
+        }
+        if event.isConfigured && importance != .rule { parts.append(Text("Your rule")) }
+        if event.isSimulated { parts.append(Text("Simulated")) }
+        let line = parts.enumerated().reduce(Text("")) { joined, item in
+            item.offset == 0 ? item.element : joined + Text(" · ") + item.element
+        }
+        return line
+            .font(SD.Typography.caption)
+            .foregroundStyle(SD.Colors.textTertiary)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
     private var titleText: some View {
         Text(event.title)
-            .font(style.emphasised ? SD.Typography.headline : SD.Typography.body)
+            .font(importance.isAlert ? SD.Typography.headline : SD.Typography.body.weight(.medium))
             .foregroundStyle(SD.Colors.textPrimary)
             .multilineTextAlignment(.leading)
             .fixedSize(horizontal: false, vertical: true)
@@ -179,42 +150,42 @@ struct TimelineRow: View {
         }
     }
 
-    private var showsWord: Bool {
-        event.isExperimental || style.emphasised || event.severityStatus == .warning
-    }
-    private var hasBadges: Bool { showsWord || event.isConfigured || event.isSimulated }
+    private var hasTags: Bool { importance.word != nil || event.isSimulated }
 
-    @ViewBuilder private var badges: some View {
-        if showsWord {
-            Text(style.word)
+    /// The importance word (never on routine activity) and, on the row
+    /// itself, real vs rehearsal (M8.3): a simulated or demo event must never
+    /// pass for a real detection.
+    @ViewBuilder private var tags: some View {
+        if let word = importance.word {
+            Text(word)
                 .font(SD.Typography.caption.weight(.semibold))
-                .foregroundStyle(event.isExperimental ? SD.Colors.textSecondary : style.color)
+                .foregroundStyle(importance == .experimental ? SD.Colors.textSecondary : importance.tint)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier(event.isExperimental ? "event.experimental" : "event.severity")
         }
-        if event.isConfigured {
+        if event.isConfigured && importance != .rule {
             Text("Your rule")
                 .font(SD.Typography.caption.weight(.medium))
                 .foregroundStyle(SD.Colors.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        // Real vs rehearsal, on the row itself (M8.3): a simulated or
-        // demo event must never pass for a real detection.
         if event.isSimulated {
             Text("Simulated")
-                .font(SD.Typography.caption.weight(.semibold))
+                .font(SD.Typography.caption)
                 .foregroundStyle(SD.Colors.textTertiary)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("event.simulated")
         }
     }
 
-    /// Only what the backend recorded: confidence when the event carries one,
-    /// the model that produced it when known. Nothing estimated by the app.
-    /// The device-alert line is what the DEVICE reported about its own alert
-    /// output (M8.3), never inferred from the event existing.
+    /// Only what the backend recorded: the device's words, the alert output it
+    /// reported (M8.3, never inferred from the event existing), how sure it
+    /// was when it recorded that, and the model when known.
     private var details: some View {
         VStack(alignment: .leading, spacing: SD.Space.xs) {
+            if let signals = event.signals, !signals.isEmpty {
+                fact("Device's words", SignalWords.plain(signals))
+            }
             if let date = event.date {
                 fact(event.timeIsArrival ? "Received" : "When", date.formatted(date: .abbreviated, time: .standard))
             }
@@ -236,39 +207,37 @@ struct TimelineRow: View {
                     .accessibilityIdentifier("event.alertEvidence")
             }
             if let confidence = event.confidence {
-                // The device's confidence that the condition held -- for a
-                // measured condition not a detector's score (jupiter/explain.py).
-                fact("Recorded confidence", String(format: "%.2f", confidence))
+                fact("How sure", ConfidenceWords.text(confidence))
             }
             if let model = event.model?.summary {
                 fact("Produced by", model)
             }
             Button(action: onExplain) {
                 Label("Why this happened", systemImage: "text.magnifyingglass")
-                    .font(SD.Typography.label)
-                    .foregroundStyle(SD.Colors.textPrimary)
+                    .font(SD.Typography.label.weight(.semibold))
+                    .foregroundStyle(SD.Colors.accent)
                     .frame(minHeight: 44)
                     .contentShape(Rectangle())
             }
             .buttonStyle(SDPressStyle())
             .accessibilityIdentifier("event.explain")
         }
-        .padding(.top, SD.Space.xxs)
+        .padding(SD.Space.sm)
+        .background(RoundedRectangle(cornerRadius: SD.Radius.md, style: .continuous).fill(SD.Colors.surfaceRaised))
         .transition(.opacity)
     }
 
     private func fact(_ label: String, _ value: String) -> some View {
-        HStack(alignment: .firstTextBaseline) {
+        VStack(alignment: .leading, spacing: 1) {
             Text(label)
                 .font(SD.Typography.caption)
                 .foregroundStyle(SD.Colors.textTertiary)
-            Spacer(minLength: SD.Space.xs)
             Text(value)
-                .font(SD.Typography.caption.monospacedDigit())
-                .foregroundStyle(SD.Colors.textSecondary)
-                .multilineTextAlignment(.trailing)
+                .font(SD.Typography.caption.weight(.medium))
+                .foregroundStyle(SD.Colors.textPrimary)
                 .fixedSize(horizontal: false, vertical: true)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
     }
 
@@ -287,16 +256,13 @@ struct TimelineRow: View {
     }()
 }
 
-/// Events grouped under day headings ("Today", "Yesterday", "Mon 9 Nov"),
-/// newest first, as one continuous spine per day.
+/// Events grouped under day headings ("Today", "Yesterday", "Mon 9 Dec"),
+/// newest first, each day one white inset group. A row opens its event.
 struct ActivityTimeline: View {
     let events: [EventItem]
     /// M12: per `EventItem.id`, the line for rows that came from the camera only.
     var notes: [String: String] = [:]
     var onExplain: (EventItem) -> Void
-
-    @State private var expandedID: String?
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var days: [(key: Date, label: String, events: [EventItem])] {
         let calendar = Calendar.current
@@ -312,7 +278,7 @@ struct ActivityTimeline: View {
             if day == .distantPast { label = "Undated" }
             else if calendar.isDateInToday(day) { label = "Today" }
             else if calendar.isDateInYesterday(day) { label = "Yesterday" }
-            else { label = day.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated)) }
+            else { label = day.formatted(.dateTime.weekday(.wide).day().month(.wide)) }
             return (day, label, grouped[day] ?? [])
         }
     }
@@ -322,39 +288,45 @@ struct ActivityTimeline: View {
             ForEach(days, id: \.key) { day in
                 Section {
                     ForEach(Array(day.events.enumerated()), id: \.element.id) { index, event in
-                        TimelineRow(event: event, isLast: index == day.events.count - 1,
-                                    expanded: expandedID == event.id,
-                                    note: notes[event.id],
-                                    onToggle: { toggle(event) },
-                                    onExplain: { onExplain(event) })
+                        let isFirst = index == 0
+                        let isLast = index == day.events.count - 1
+                        TimelineRow(event: event, isLast: isLast, note: notes[event.id],
+                                    onToggle: { onExplain(event) }, onExplain: { onExplain(event) })
+                            .padding(.horizontal, SD.Space.md)
+                            .background(SDGroupedRowBackground(isFirst: isFirst, isLast: isLast))
                     }
                 } header: {
-                    HStack(alignment: .firstTextBaseline) {
-                        Text(day.label)
-                            .font(SD.Typography.headline)
-                            .foregroundStyle(SD.Colors.textPrimary)
-                        Spacer()
-                        Text(summary(day.events))
-                            .font(SD.Typography.caption.monospacedDigit())
-                            .foregroundStyle(SD.Colors.textTertiary)
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .firstTextBaseline) { dayTitle(day.label); Spacer(); daySummary(day.events) }
+                        VStack(alignment: .leading, spacing: 2) { dayTitle(day.label); daySummary(day.events) }
                     }
                     .padding(.top, SD.Space.lg)
                     .padding(.bottom, SD.Space.sm)
+                    .padding(.horizontal, SD.Space.xxs)
                     .accessibilityElement(children: .combine)
                     .accessibilityAddTraits(.isHeader)
                 }
             }
         }
-        .animation(SD.Motion.resolved(SD.Motion.standard, reduceMotion: reduceMotion), value: expandedID)
     }
 
-    private func toggle(_ event: EventItem) {
-        expandedID = expandedID == event.id ? nil : event.id
+    private func dayTitle(_ label: String) -> some View {
+        Text(label)
+            .font(SD.Typography.title)
+            .foregroundStyle(SD.Colors.textPrimary)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func daySummary(_ events: [EventItem]) -> some View {
+        Text(Self.summary(events))
+            .font(SD.Typography.caption.monospacedDigit())
+            .foregroundStyle(SD.Colors.textTertiary)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     /// Counted, not scored: how many events, and how many alerted.
-    private func summary(_ events: [EventItem]) -> String {
-        let alerts = events.filter { !$0.isExperimental && ($0.isCritical || $0.isConfigured) }.count
+    static func summary(_ events: [EventItem]) -> String {
+        let alerts = events.filter { EventImportance($0).isAlert }.count
         let total = "\(events.count) \(events.count == 1 ? "event" : "events")"
         return alerts == 0 ? total : "\(total) · \(alerts) \(alerts == 1 ? "alert" : "alerts")"
     }

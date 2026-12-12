@@ -11,6 +11,12 @@ import SwiftUI
 /// facts of a real fall, a small model merged "rapid drop" and "detector
 /// confidence" into a sentence that was simply untrue. A blunt correct
 /// explanation beats a fluent wrong one when someone is on the floor.
+///
+/// Composition: what happened, in plain words, first (the tile, the title, the
+/// time, one summary card); then why you got it; then what else was recorded
+/// around it; and the record's technical evidence (the device's raw words,
+/// the model, how the time was established, what the record lacks) behind one
+/// disclosure. The device's confidence is said once, in words.
 struct EventDetailView: View {
     @EnvironmentObject private var state: AppState
     @Environment(\.dismiss) private var dismiss
@@ -23,37 +29,29 @@ struct EventDetailView: View {
     @State private var explanation: AlertExplanation?
     @State private var loading = true
     @State private var errorMessage: String?
+    @State private var showTechnical = false
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private var importance: EventImportance { EventImportance(event) }
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: SD.Space.lg) {
                     header
-                    deviceAlertCard
-                    evidenceSection
+                    summaryCard
+                    whySection
                     // The detections around the alert, including the ones that
                     // never notified. One interruption, the whole story.
                     if !allEvents.isEmpty {
                         SurroundingDetections(alert: event, all: allEvents)
                     }
-                    if loading {
-                        SDLoadingState(message: "Working out what happened…")
-                    } else if let explanation {
-                        answerCard(explanation)
-                        factsCard(explanation)
-                        if !explanation.rule.isEmpty {
-                            ruleCard(explanation)
-                        }
-                    } else if let errorMessage {
-                        SDErrorState(
-                            title: "Couldn't explain this event",
-                            message: errorMessage,
-                            retry: { await load() }
-                        )
-                    }
+                    technicalSection
                 }
                 .padding(.horizontal, SD.Space.md)
+                .padding(.top, SD.Space.xs)
                 .padding(.bottom, SD.Space.xl)
+                .sdAnimation(SD.Motion.standard, value: loading)
             }
             .orynScreen()
             // "Alert" only for what alerted, or was asked for (M8.4): a plain
@@ -73,116 +71,234 @@ struct EventDetailView: View {
     // MARK: Header
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: SD.Space.xs) {
-            HStack(spacing: SD.Space.xs) {
-                SDStatusPill(
-                    status: event.severityStatus == .online ? .unknown : event.severityStatus,
-                    text: event.isExperimental ? "Experimental"
-                        : (event.isCritical ? "Critical" : (event.severity == "soft" ? "Warning" : "Info"))
-                )
-                Spacer()
-                if let date = event.date {
-                    Text(date, style: .time)
-                        .font(SD.Typography.caption)
-                        .foregroundStyle(SD.Colors.textSecondary)
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: SD.Space.sm))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: SD.Space.md))
+        return VStack(alignment: .leading, spacing: SD.Space.sm) {
+            layout {
+                EventIconTile(event: event, size: 56)
+                VStack(alignment: .leading, spacing: 4) {
+                    if let word = importance.word {
+                        HStack(spacing: 6) {
+                            Circle().fill(importance.tint).frame(width: 7, height: 7)
+                                .accessibilityHidden(true)
+                            Text(word)
+                                .font(SD.Typography.caption.weight(.semibold))
+                                .foregroundStyle(importance == .experimental ? SD.Colors.textSecondary
+                                                 : importance.tint)
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
+                    Text(explanation?.headline ?? event.title)
+                        .sdScaledFont(28, relativeTo: .title, weight: .semibold)
+                        .foregroundStyle(SD.Colors.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityAddTraits(.isHeader)
                 }
             }
-            Text(explanation?.headline ?? event.title)
-                .sdScaledFont(30, relativeTo: .title, weight: .semibold)
-                .foregroundStyle(SD.Colors.textPrimary)
-            Text(device.name)
-                .font(SD.Typography.callout)
+            Text(EventWords.summary(event))
+                .font(SD.Typography.body)
                 .foregroundStyle(SD.Colors.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            (typeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+                : AnyLayout(HStackLayout(spacing: SD.Space.xs))) {
+                if let date = event.date {
+                    Text(EventWords.when(date))
+                        .accessibilityLabel(date.formatted(date: .complete, time: .shortened))
+                    if !typeSize.isAccessibilitySize { Text("·").accessibilityHidden(true) }
+                }
+                Text(device.name)
+            }
+            .font(SD.Typography.callout)
+            .foregroundStyle(SD.Colors.textTertiary)
+            .fixedSize(horizontal: false, vertical: true)
             if event.isSimulated {
                 Label("Simulated event, not from a real camera", systemImage: "testtube.2")
                     .font(SD.Typography.caption.weight(.semibold))
                     .foregroundStyle(SD.Colors.textSecondary)
+                    .padding(.horizontal, SD.Space.sm)
+                    .padding(.vertical, 6)
+                    .background(Capsule().fill(SD.Colors.surfaceRaised))
+                    .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("eventDetail.simulated")
             }
         }
         .padding(.top, SD.Space.xs)
     }
 
-    // MARK: On the device (M8.3)
+    // MARK: What happened
+
+    /// One card of plain facts: what the camera saw, how sure the device was
+    /// (once), how long it lasted, and what the device's own alert did.
+    private var summaryCard: some View {
+        let evidence = EventEvidence(event)
+        let observations = explanation.map { ExplanationFacts.observations($0.facts) } ?? []
+        return SDCard(padding: SD.Space.md) {
+            VStack(alignment: .leading, spacing: 0) {
+                // An experimental signal's "observations" are its own scores:
+                // they stay with the technical details.
+                if !event.isExperimental {
+                    SDFactRow(symbol: "eye", label: "What the camera saw",
+                              value: observations.isEmpty
+                                ? (evidence.observed.map { $0.prefix(1).uppercased() + $0.dropFirst() }
+                                   ?? "Nothing more than the event itself")
+                                : observations.map(\.text).joined(separator: "\n"))
+                    divider
+                }
+                if let confidence = event.confidence {
+                    SDFactRow(symbol: "gauge.with.dots.needle.67percent", label: "How sure the device was",
+                              value: ConfidenceWords.text(confidence))
+                        .accessibilityIdentifier("eventDetail.confidence")
+                    divider
+                }
+                if let lasted = evidence.lasted {
+                    SDFactRow(symbol: "timer", label: "How long it lasted", value: lasted)
+                    divider
+                }
+                alertOutputRow(evidence)
+            }
+        }
+    }
+
+    private var divider: some View {
+        Rectangle().fill(SD.Colors.border).frame(height: 0.5)
+            .padding(.leading, typeSize.isAccessibilitySize ? 0 : 24 + SD.Space.sm)
+            .accessibilityHidden(true)
+    }
 
     /// Detection and warning are different facts. This says what the DEVICE
     /// reported about its own alert output -- "Alert sounded on the device"
-    /// only when it reported a real output played -- and how the time shown
-    /// was established. Never inferred from the event having been stored.
-    private var deviceAlertCard: some View {
-        let evidence = event.alertEvidence
-        return VStack(alignment: .leading, spacing: SD.Space.xs) {
-            SDSectionHeader(title: "On the device")
-            if event.isExperimental {
-                // M8.4: an experimental signal is recorded to evaluate it, never
-                // to warn anyone, and it is no evidence of what anyone was doing.
-                Label("Experimental observation (not an alert)", systemImage: "flask")
-                    .font(SD.Typography.body.weight(.semibold))
-                    .foregroundStyle(SD.Colors.textPrimary)
-                    .accessibilityIdentifier("eventDetail.alertEvidence")
-                Text("An unvalidated signal the device records so it can be evaluated. It never sounds or "
-                     + "notifies, and it isn't evidence of what anyone in view was doing.")
-                    .font(SD.Typography.callout)
-                    .foregroundStyle(SD.Colors.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else {
-                Label(evidence.headline,
-                      systemImage: evidence.confirmedSound ? "speaker.wave.2.fill" : "speaker.slash")
-                    .font(SD.Typography.body.weight(.semibold))
-                    .foregroundStyle(SD.Colors.textPrimary)
-                    .accessibilityIdentifier("eventDetail.alertEvidence")
-                Text(evidence.detail)
-                    .font(SD.Typography.callout)
-                    .foregroundStyle(SD.Colors.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if let note = timeNote {
-                Text(note)
-                    .font(SD.Typography.caption)
-                    .foregroundStyle(SD.Colors.textTertiary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("eventDetail.timeNote")
-            }
+    /// only when it reported a real output played. Never inferred from the
+    /// event having been stored.
+    @ViewBuilder private func alertOutputRow(_ evidence: EventEvidence) -> some View {
+        if event.isExperimental {
+            // M8.4: an experimental signal is recorded to evaluate it, never
+            // to warn anyone, and it is no evidence of what anyone was doing.
+            SDFactRow(symbol: "flask", label: "On the device", value: "Experimental observation (not an alert)",
+                      detail: "An unvalidated signal the device records so it can be evaluated. It never sounds "
+                        + "or notifies, and it isn't evidence of what anyone in view was doing.")
+                .accessibilityIdentifier("eventDetail.alertEvidence")
+        } else {
+            let output = event.alertEvidence
+            SDFactRow(symbol: output.confirmedSound ? "speaker.wave.2.fill" : "speaker.slash",
+                      label: "On the device", value: output.headline, detail: output.detail,
+                      tint: output.confirmedSound ? SD.Colors.success : SD.Colors.textSecondary)
+                .accessibilityIdentifier("eventDetail.alertEvidence")
         }
-        .accessibilityElement(children: .combine)
     }
 
-    // MARK: The record (M8.4)
+    // MARK: Why
+
+    @ViewBuilder private var whySection: some View {
+        VStack(alignment: .leading, spacing: SD.Space.sm) {
+            // "You got this" only for what alerted or was asked for (M8.4).
+            SDSectionHeader(title: event.isCritical || event.isConfigured ? "Why you got this"
+                            : "Why this was recorded")
+            if loading {
+                HStack(spacing: SD.Space.sm) {
+                    ProgressView().tint(SD.Colors.textSecondary)
+                    Text("Working out what happened…")
+                        .font(SD.Typography.callout)
+                        .foregroundStyle(SD.Colors.textTertiary)
+                }
+                .padding(.vertical, SD.Space.xs)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("state.loading")
+            } else if let explanation {
+                VStack(alignment: .leading, spacing: SD.Space.sm) {
+                    Text(whyText(explanation))
+                        .font(SD.Typography.body)
+                        .foregroundStyle(SD.Colors.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    // Said out loud rather than hidden: the user should know
+                    // whether a sentence was written by the device or smoothed
+                    // by a model.
+                    Label(explanation.wasRephrased ? "Summarised by Jupiter from the facts below"
+                          : "Reported directly by the device",
+                          systemImage: explanation.wasRephrased ? "sparkles" : "checkmark.seal")
+                        .font(SD.Typography.caption)
+                        .foregroundStyle(SD.Colors.textTertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .accessibilityElement(children: .combine)
+            } else if let errorMessage {
+                SDErrorState(title: "Couldn't explain this event", message: errorMessage,
+                             retry: { await load() })
+                    .background(RoundedRectangle(cornerRadius: SD.Radius.lg, style: .continuous)
+                        .fill(SD.Colors.surface))
+            }
+        }
+    }
+
+    /// The reason, in one or two sentences. A model's rephrasing is shown as
+    /// it was written (and labelled). The device's own explanation repeats the
+    /// observations and the confidence already on the card above, so the
+    /// reason here is the rule that fired, or what the device's alert policy
+    /// decided.
+    private func whyText(_ explanation: AlertExplanation) -> String {
+        if explanation.wasRephrased { return explanation.narrative }
+        if !explanation.rule.isEmpty { return explanation.rule }
+        if event.isExperimental { return "The device records this signal to evaluate it. It never alerts." }
+        switch event.alert?.decision {
+        case "alerted": return "The device's alert policy raised an alert for this."
+        case "merged": return "This joined an alert already under way for the same episode."
+        case "suppressed": return "The device recorded this without alerting: its alert policy held it back."
+        default:
+            return event.isCritical
+                ? "\(event.title) is always treated as urgent."
+                : "The device recorded this as part of what it watches for."
+        }
+    }
+
+    // MARK: Technical evidence (M8.4), behind a disclosure
 
     /// What this event's record supports, from its own fields (EventEvidence):
-    /// what the device measured, what it concluded, the detector's score when
-    /// one was recorded, whether an alert was asked for, and what is missing.
-    private var evidenceSection: some View {
+    /// the device's own words, its conclusion, whether an alert was asked for,
+    /// the model, how the time was established, and what is missing.
+    private var technicalSection: some View {
         let evidence = EventEvidence(event)
-        return VStack(alignment: .leading, spacing: SD.Space.xs) {
-            SDSectionHeader(title: "What the record shows")
-            recordRow("Observed", evidence.observed ?? "Not recorded")
-            recordRow("Device's conclusion", evidence.inferred)
-            recordRow("Confidence the device recorded", evidence.confidence ?? "Not recorded")
-            // M10: shown only when the record carries them -- no "not recorded"
-            // rows added for history that predates them.
-            if let lasted = evidence.lasted {
-                recordRow("How long it lasted", lasted)
-            }
-            recordRow("Alert requested", evidence.alertRequested)
-            if let detectedBy = evidence.detectedBy {
-                recordRow("Detected by", detectedBy)
-            }
-            if !evidence.gaps.isEmpty {
-                VStack(alignment: .leading, spacing: 2) {
-                    ForEach(evidence.gaps, id: \.self) { gap in
-                        Label(gap, systemImage: "info.circle")
+        return SDCard(padding: SD.Space.md) {
+            SDDisclosure(title: "Technical details",
+                         subtitle: "The device's own record of this event",
+                         identifier: "eventDetail.technical", expanded: $showTechnical) {
+                VStack(alignment: .leading, spacing: SD.Space.sm) {
+                    recordRow("The device's words", event.signals.flatMap { $0.isEmpty ? nil : $0 } ?? "Not recorded")
+                    recordRow("Device's conclusion", "\(evidence.inferred) (\(event.type))")
+                    recordRow("Alert requested", evidence.alertRequested)
+                    if let detectedBy = evidence.detectedBy {
+                        recordRow("Detected by", detectedBy)
+                    } else if let model = explanation.flatMap({ ExplanationFacts.technical($0.facts).first }) {
+                        recordRow("Detected by", model.detail)
+                    }
+                    if let date = event.date {
+                        recordRow(event.timeIsArrival ? "Received" : "Happened",
+                                  date.formatted(date: .abbreviated, time: .standard))
+                    }
+                    if let note = timeNote {
+                        Text(note)
                             .font(SD.Typography.caption)
                             .foregroundStyle(SD.Colors.textTertiary)
                             .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("eventDetail.timeNote")
+                    }
+                    if !evidence.gaps.isEmpty {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(evidence.gaps, id: \.self) { gap in
+                                Label(gap, systemImage: "info.circle")
+                                    .font(SD.Typography.caption)
+                                    .foregroundStyle(SD.Colors.textTertiary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("eventDetail.gaps")
                     }
                 }
-                .padding(.top, SD.Space.xxs)
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("eventDetail.gaps")
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("eventDetail.record")
             }
         }
-        .accessibilityIdentifier("eventDetail.record")
     }
 
     /// A label over its value: at every text size the value has the full width.
@@ -196,7 +312,7 @@ struct EventDetailView: View {
                 .foregroundStyle(SD.Colors.textPrimary)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.vertical, 2)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
     }
 
@@ -214,81 +330,6 @@ struct EventDetailView: View {
                          + received.formatted(date: .omitted, time: .shortened) + ".")
         }
         return notes.isEmpty ? nil : notes.joined(separator: " ")
-    }
-
-    // MARK: The answer
-
-    private func answerCard(_ explanation: AlertExplanation) -> some View {
-        SDCard(raised: true) {
-            VStack(alignment: .leading, spacing: SD.Space.xs) {
-                // "You got this" only for what alerted or was asked for (M8.4).
-                SDSectionHeader(title: event.isCritical || event.isConfigured ? "Why you got this"
-                                : "Why this was recorded")
-                Text(explanation.narrative)
-                    .font(SD.Typography.body)
-                    .foregroundStyle(SD.Colors.textPrimary)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                // Said out loud rather than hidden: the user should know whether
-                // a sentence was written by the device or smoothed by a model.
-                if explanation.wasRephrased {
-                    Label("Summarised by Jupiter from the facts below",
-                          systemImage: "sparkles")
-                        .font(SD.Typography.caption)
-                        .foregroundStyle(SD.Colors.textTertiary)
-                } else {
-                    Label("Reported directly by the device",
-                          systemImage: "checkmark.seal")
-                        .font(SD.Typography.caption)
-                        .foregroundStyle(SD.Colors.textTertiary)
-                }
-            }
-        }
-    }
-
-    // MARK: Evidence
-
-    private func factsCard(_ explanation: AlertExplanation) -> some View {
-        // Open space, not a box: the evidence reads as a list of facts.
-        Group {
-            VStack(alignment: .leading, spacing: SD.Space.sm) {
-                SDSectionHeader(title: "What the camera saw")
-                if explanation.facts.isEmpty {
-                    Text("The device recorded this event without additional detail.")
-                        .font(SD.Typography.callout)
-                        .foregroundStyle(SD.Colors.textSecondary)
-                }
-                ForEach(explanation.facts) { fact in
-                    HStack(alignment: .top, spacing: SD.Space.sm) {
-                        Image(systemName: "circle.fill")
-                            .font(.system(size: 5))
-                            .foregroundStyle(SD.Colors.textTertiary)
-                            .padding(.top, 7)
-                        Text(fact.label)
-                            .font(SD.Typography.body)
-                            .foregroundStyle(SD.Colors.textPrimary)
-                        Spacer(minLength: SD.Space.xs)
-                        if !fact.detail.isEmpty {
-                            Text(fact.detail)
-                                .font(SD.Typography.caption.monospacedDigit())
-                                .foregroundStyle(SD.Colors.textSecondary)
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    private func ruleCard(_ explanation: AlertExplanation) -> some View {
-        Group {
-            VStack(alignment: .leading, spacing: SD.Space.xs) {
-                SDSectionHeader(title: "The rule that fired")
-                Text(explanation.rule)
-                    .font(SD.Typography.callout)
-                    .foregroundStyle(SD.Colors.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
     }
 
     private func load() async {
@@ -311,93 +352,94 @@ struct EventDetailView: View {
     }
 }
 
-// MARK: - Timeline
+// MARK: - Today at a glance
 
-/// The day at a glance: when things happened and how serious they were.
+/// The day at a glance: how much happened, how much of it mattered, and when.
 ///
-/// Positioned by time of day rather than listed evenly, because the shape of a
-/// day — a quiet morning, three events in ten minutes at 2pm — is information a
-/// list throws away.
+/// Positioned by hour rather than listed, because the shape of a day — a quiet
+/// morning, three events in ten minutes at 2pm — is information a list throws
+/// away. A tap on an hour opens its newest event.
 struct EventTimeline: View {
     let events: [EventItem]
     var onSelect: (EventItem) -> Void
 
     /// Only today's events. A timeline spanning days compresses to meaningless.
     private var todays: [EventItem] {
-        let calendar = Calendar.current
-        return events.filter { event in
-            guard let date = event.date else { return false }
-            return calendar.isDateInToday(date)
-        }
+        events.filter { $0.date.map(Calendar.current.isDateInToday) ?? false }
     }
 
-    private func position(_ event: EventItem) -> Double? {
-        guard let date = event.date else { return nil }
-        let calendar = Calendar.current
-        let start = calendar.startOfDay(for: date)
-        return date.timeIntervalSince(start) / 86_400  // 0…1 across the day
+    private func hour(_ event: EventItem) -> Int? {
+        event.date.map { Calendar.current.component(.hour, from: $0) }
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: SD.Space.xs) {
-            SDSectionHeader(title: "Today")
+        let today = todays
+        let alerts = today.filter { EventImportance($0).isAlert }
+        var counts = Array(repeating: 0, count: 24)
+        var alertCounts = Array(repeating: 0, count: 24)
+        for event in today { if let h = hour(event) { counts[h] += 1 } }
+        for event in alerts { if let h = hour(event) { alertCounts[h] += 1 } }
 
-            if todays.isEmpty {
-                Text("Nothing today.")
-                    .font(SD.Typography.callout)
-                    .foregroundStyle(SD.Colors.textSecondary)
-                    .padding(.vertical, SD.Space.xs)
-            } else {
-                GeometryReader { geometry in
-                    ZStack(alignment: .topLeading) {
-                        Capsule()
-                            .fill(SD.Colors.borderStrong)
-                            .frame(height: 1)
-                            .offset(y: 15.5)
-
-                        ForEach(todays) { event in
-                            if let fraction = position(event) {
-                                Button { onSelect(event) } label: {
-                                    Circle()
-                                        .fill(event.severityStatus == .online
-                                              ? SD.Colors.textTertiary : event.severityStatus.tint)
-                                        .frame(width: event.isCritical ? 12 : 8,
-                                               height: event.isCritical ? 12 : 8)
-                                        .overlay(
-                                            Circle().strokeBorder(SD.Colors.background, lineWidth: 2)
-                                        )
-                                        // The dot as drawn; a 44 pt target around it
-                                        // (audit: hit area too small).
-                                        .frame(width: 44, height: 44)
-                                        .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                // Centred on its time, clamped so a midnight event
-                                // isn't half off-screen; on the line at y = 16.
-                                .offset(
-                                    x: min(max(fraction * geometry.size.width, 7), geometry.size.width - 7) - 22,
-                                    y: 16 - 22
-                                )
-                                .accessibilityLabel("\(event.title) at \(event.date.map { $0.formatted(date: .omitted, time: .shortened) } ?? "")")
-                            }
-                        }
+        return SDCard(padding: SD.Space.md) {
+            VStack(alignment: .leading, spacing: SD.Space.md) {
+                VStack(alignment: .leading, spacing: 4) {
+                    SDEyebrow("Today")
+                    Text(headline(today: today.count, alerts: alerts.count))
+                        .font(SD.Typography.title)
+                        .foregroundStyle(SD.Colors.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let latest = today.first?.date ?? events.first?.date {
+                        Text(Calendar.current.isDateInToday(latest)
+                             ? "Latest at \(latest.formatted(date: .omitted, time: .shortened))"
+                             : "Latest: \(EventWords.when(latest))")
+                            .font(SD.Typography.callout)
+                            .foregroundStyle(SD.Colors.textSecondary)
                     }
                 }
-                .frame(height: 32)
+                .accessibilityElement(children: .combine)
 
-                // A visual scale: each dot already says its time to VoiceOver.
-                // A text style, not a fixed 10 pt (audit: Dynamic Type unsupported),
-                // and indexed: "12a" twice was a duplicate ForEach id.
-                HStack {
-                    ForEach(Array(["12a", "6a", "12p", "6p", "12a"].enumerated()), id: \.offset) { index, label in
-                        Text(label)
-                            .font(.caption2)
-                            .foregroundStyle(SD.Colors.textTertiary)
-                        if index < 4 { Spacer(minLength: 0) }
+                if !today.isEmpty {
+                    HourActivityStrip(counts: counts, alerts: alertCounts) { hour in
+                        if let newest = today.first(where: { self.hour($0) == hour }) { onSelect(newest) }
                     }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(spoken(counts: counts, alerts: alertCounts))
+                    .accessibilityAction(named: "Open the latest event") {
+                        if let newest = today.first { onSelect(newest) }
+                    }
+                    .accessibilityIdentifier("history.today")
+                    HStack(spacing: SD.Space.md) {
+                        legend(SD.Colors.accent.opacity(0.35), "Activity")
+                        legend(SD.Colors.danger, "Alerts")
+                    }
+                    .accessibilityHidden(true)
                 }
-                .accessibilityHidden(true)
             }
         }
+    }
+
+    private func headline(today: Int, alerts: Int) -> String {
+        if today == 0 { return "All quiet today" }
+        if alerts == 0 { return "\(today) \(today == 1 ? "event" : "events"), no alerts" }
+        return "\(alerts) \(alerts == 1 ? "alert" : "alerts") · \(today) \(today == 1 ? "event" : "events")"
+    }
+
+    private func legend(_ color: Color, _ text: String) -> some View {
+        HStack(spacing: 6) {
+            RoundedRectangle(cornerRadius: 2).fill(color).frame(width: 10, height: 10)
+            Text(text)
+                .font(SD.Typography.caption)
+                .foregroundStyle(SD.Colors.textTertiary)
+        }
+    }
+
+    private func spoken(counts: [Int], alerts: [Int]) -> String {
+        guard let busiest = counts.indices.max(by: { counts[$0] < counts[$1] }), counts[busiest] > 0 else {
+            return "No events today"
+        }
+        let when = Calendar.current.date(bySettingHour: busiest, minute: 0, second: 0, of: .now)?
+            .formatted(date: .omitted, time: .shortened) ?? "\(busiest):00"
+        return "Activity by hour today. Busiest hour from \(when): \(counts[busiest]) events, "
+            + "\(alerts[busiest]) alerts."
     }
 }

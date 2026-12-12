@@ -86,8 +86,6 @@ struct CameraViewport: View {
     @Binding var aiView: Bool
     var onExpand: () -> Void
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     private var source: CameraSource { CameraSource(state: state, device: device) }
 
     /// The frame is quiet unless the device itself is in trouble: a failure in
@@ -162,6 +160,7 @@ struct CameraViewport: View {
                         .foregroundStyle(SD.Colors.textPrimary)
                         .frame(width: 36, height: 36)
                         .background(Circle().fill(SD.Colors.plate))
+                        .overlay(Circle().strokeBorder(SD.Colors.plateEdge, lineWidth: 1))
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
@@ -171,7 +170,9 @@ struct CameraViewport: View {
                 .accessibilityIdentifier("camera.expand")
             }
         }
-        .animation(SD.Motion.resolved(SD.Motion.status, reduceMotion: reduceMotion), value: instrument.kind)
+        // Everything here is drawn over the black canvas, in both themes.
+        .environment(\.colorScheme, .dark)
+        .sdAnimation(SD.Motion.status, value: instrument.kind)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("camera.viewport")
     }
@@ -217,17 +218,19 @@ struct ViewportMessage: View {
             SD.Colors.canvas
             if showsCorners {
                 ViewfinderCorners()
-                    .stroke(Color.white.opacity(cornerOpacity), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                    .stroke(SD.Colors.textPrimary.opacity(cornerOpacity),
+                            style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
                     .padding(SD.Space.md)
             }
             VStack(spacing: SD.Space.xs) {
                 Image(systemName: symbol)
-                    .sdScaledFont(22, relativeTo: .title2, weight: .light)
+                    .sdScaledFont(24, relativeTo: .title2, weight: .light)
                     .foregroundStyle(SD.Colors.textTertiary)
+                    .padding(.bottom, SD.Space.xxs)
                     .accessibilityHidden(true)
                 Text(copy.headline)
-                    .font(SD.Typography.label)
-                    .foregroundStyle(SD.Colors.textSecondary)
+                    .font(SD.Typography.headline)
+                    .foregroundStyle(SD.Colors.textPrimary)
                     .multilineTextAlignment(.center)
                     .lineLimit(2)
                     .minimumScaleFactor(CameraTextPolicy.minimumScale)
@@ -247,6 +250,8 @@ struct ViewportMessage: View {
         // The camera's proportions at the default size, taller when the
         // reader's text needs it -- bounded by the line limits above.
         .frame(minHeight: 216)
+        // On the black canvas in both themes.
+        .environment(\.colorScheme, .dark)
     }
 }
 
@@ -304,10 +309,12 @@ struct ViewfinderCorners: Shape {
 
 // MARK: - Full screen
 
-/// The camera, full screen: the same stream as the inline preview (no second
-/// connection), the device's state along the bottom, and a close control.
-/// Drag down or use the close button (or the VoiceOver escape gesture) to go
-/// back.
+/// The camera, full screen and immersive, like the Camera app: the picture
+/// edge to edge on black, a close control and the live state along the top,
+/// and the camera's controls along the bottom -- the AI view, a snapshot of
+/// the frame on screen, and the detection areas. The same stream as the
+/// inline preview (no second connection). Drag down or use the close button
+/// (or the VoiceOver escape gesture) to go back.
 struct LiveCameraView: View {
     @EnvironmentObject private var state: AppState
     @Environment(\.dismiss) private var dismiss
@@ -320,17 +327,21 @@ struct LiveCameraView: View {
     @Binding var aiView: Bool
 
     @State private var drag: CGFloat = 0
+    @State private var snapshot: CameraSnapshot?
+    @State private var flash = false
+    @State private var shutterTaps = 0
+    @State private var showAreas = false
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let source = CameraSource(state: state, device: device)
         ZStack {
-            Color.black.ignoresSafeArea()
+            SD.Colors.canvas.ignoresSafeArea()
             Group {
                 switch source.kind {
                 case .demo:
                     SimulatedFeedView(preset: device.activePreset ?? "driver_safety",
-                                      alert: instrument.kind == .alert)
+                                      alert: instrument.kind == .alert, showsBadge: false)
                         .aspectRatio(4 / 3, contentMode: .fit)
                         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                         .accessibilityShowsLargeContentViewer()
@@ -345,9 +356,16 @@ struct LiveCameraView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .offset(y: max(0, drag))
+            // The shutter's acknowledgement: one quick white blink, none under
+            // Reduce Motion (the haptic still says it).
+            SD.Colors.textPrimary
+                .opacity(flash ? 0.7 : 0)
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
         }
-        .overlay(alignment: .top) { topBar }
-        .overlay(alignment: .bottom) { bottomBar }
+        .overlay(alignment: .top) { topBar(source) }
+        .overlay(alignment: .bottom) { bottomPanel(source) }
         .gesture(
             DragGesture(minimumDistance: 12)
                 .onChanged { drag = $0.translation.height }
@@ -357,45 +375,72 @@ struct LiveCameraView: View {
                     }
                 }
         )
+        .sensoryFeedback(.impact(weight: .light), trigger: shutterTaps)
+        .sheet(item: $snapshot) { SnapshotSheet(snapshot: $0) }
+        .sheet(isPresented: $showAreas) {
+            // The existing area editor, in the app's own appearance.
+            ZoneEditorView(device: device)
+                .preferredColorScheme(state.appearance.colorScheme)
+        }
         .preferredColorScheme(.dark)
         .accessibilityAction(.escape) { dismiss() }
+        #if DEBUG
+        // `-orynSnapshot` (with -orynOpenCamera): take a snapshot once the
+        // picture has had a moment, for screenshots of the snapshot sheet.
+        .task {
+            guard ProcessInfo.processInfo.arguments.contains("-orynSnapshot") else { return }
+            try? await Task.sleep(for: .seconds(2))
+            takeSnapshot(source)
+        }
+        #endif
     }
 
-    private var topBar: some View {
-        HStack(alignment: .top, spacing: SD.Space.sm) {
-            if case .live = CameraSource(state: state, device: device).kind {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 6) {
-                        MJPEGLiveIndicator(reader: session.reader, monitoringStopped: instrument.kind == .stopped)
-                            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                            .accessibilityShowsLargeContentViewer()
-                        SimulatedBadgeIfNeeded(model: session.reader.overlayModel)
-                    }
-                    if aiView {
-                        AIViewChrome(model: session.reader.overlayModel)
-                            .transition(.opacity)
+    // MARK: Top: close, live state, the AI's words
+
+    private func topBar(_ source: CameraSource) -> some View {
+        VStack(alignment: .leading, spacing: SD.Space.sm) {
+            HStack(alignment: .center, spacing: SD.Space.sm) {
+                Button { dismiss() } label: {
+                    Image(systemName: "xmark")
+                        .sdScaledFont(15, relativeTo: .subheadline, weight: .semibold)
+                        // Drawn in a fixed frame: past XXXL the glyph would overflow it.
+                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                        .foregroundStyle(SD.Colors.textPrimary)
+                        .frame(width: 44, height: 44)
+                        .sdFloatingSurface(Circle(), shadow: false)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(SDPressStyle(scale: 0.92))
+                .accessibilityLabel("Close full screen camera")
+                .accessibilityIdentifier("camera.close")
+                Spacer(minLength: SD.Space.xs)
+                Group {
+                    switch source.kind {
+                    case .live:
+                        HStack(spacing: 6) {
+                            SimulatedBadgeIfNeeded(model: session.reader.overlayModel)
+                            MJPEGLiveIndicator(reader: session.reader, monitoringStopped: instrument.kind == .stopped)
+                        }
+                    case .demo:
+                        FeedStatusBadge(text: "Simulated", dot: SD.Colors.warning)
+                            .accessibilityLabel("Simulated demo picture, not from a camera")
+                    case .none:
+                        FeedStatusBadge(text: "No picture")
                     }
                 }
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                .accessibilityShowsLargeContentViewer()
             }
-            Spacer()
-            Button { dismiss() } label: {
-                Image(systemName: "xmark")
-                    .sdScaledFont(14, relativeTo: .subheadline, weight: .semibold)
-                    // Drawn in a fixed frame: past XXXL the glyph would overflow it.
-                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                    .foregroundStyle(SD.Colors.textPrimary)
-                    .frame(width: 40, height: 40)
-                    .sdFloatingSurface(Circle(), shadow: false)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
+            if case .live = source.kind, aiView {
+                AIViewChrome(model: session.reader.overlayModel)
+                    .transition(.opacity)
             }
-            .buttonStyle(SDPressStyle(scale: 0.92))
-            .accessibilityLabel("Close full screen camera")
-            .accessibilityIdentifier("camera.close")
         }
         .padding(.horizontal, SD.Space.md)
         .padding(.top, SD.Space.xs)
     }
+
+    // MARK: Bottom: the device, its state, the controls
 
     /// "All clear · Online" on one line; at AX sizes the presence word goes on
     /// its own line under the readout -- joined with " · " it broke mid-word
@@ -427,32 +472,185 @@ struct LiveCameraView: View {
         }
     }
 
-    private var bottomBar: some View {
-        VStack(alignment: .leading, spacing: SD.Space.xxs) {
-            if case .live = CameraSource(state: state, device: device).kind {
-                HStack(spacing: SD.Space.xs) {
-                    AIViewToggle(isOn: $aiView)
-                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                    if aiView { AIPerfReadout(model: session.reader.overlayModel) }
-                }
-            }
+    private func bottomPanel(_ source: CameraSource) -> some View {
+        VStack(alignment: .leading, spacing: SD.Space.md) {
             VStack(alignment: .leading, spacing: SD.Space.xxs) {
                 Text(device.name)
-                    .font(SD.Typography.headline)
+                    .font(SD.Typography.title)
                     .foregroundStyle(SD.Colors.textPrimary)
                     .fixedSize(horizontal: false, vertical: true)
                 statusLine
-                    .font(SD.Typography.callout)
+                    .font(SD.Typography.callout.weight(.medium))
             }
             .accessibilityElement(children: .combine)
+
+            if case .live = source.kind, aiView {
+                AIPerfReadout(model: session.reader.overlayModel)
+            }
+
+            HStack(alignment: .top, spacing: SD.Space.lg) {
+                Spacer(minLength: 0)
+                if case .live = source.kind {
+                    MediaControlButton(symbol: aiView ? "viewfinder.circle.fill" : "viewfinder",
+                                       title: "AI view", selected: aiView, identifier: "camera.aiView") {
+                        sdWithAnimation(SD.Motion.feedback) { aiView.toggle() }
+                    }
+                    .accessibilityValue(aiView ? "On, showing what the AI sees" : "Off, picture only")
+                    .sensoryFeedback(.selection, trigger: aiView)
+                }
+                switch source.kind {
+                case .live:
+                    LiveSnapshotButton(reader: session.reader) { takeSnapshot(source) }
+                case .demo:
+                    MediaControlButton(symbol: "camera.fill", title: "Snapshot", identifier: "camera.snapshot") {
+                        takeSnapshot(source)
+                    }
+                    .accessibilityHint("Takes a picture of the simulated scene to share")
+                case .none:
+                    EmptyView()
+                }
+                MediaControlButton(symbol: "square.dashed", title: "Detection areas", identifier: "camera.areas") {
+                    showAreas = true
+                }
+                .accessibilityHint("Opens where this camera watches")
+                Spacer(minLength: 0)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, SD.Space.lg)
-        .padding(.top, SD.Space.xl)
-        .padding(.bottom, SD.Space.md)
+        .padding(.top, SD.Space.xxl)
+        .padding(.bottom, SD.Space.sm)
         .background(
-            LinearGradient(colors: [.clear, Color.black.opacity(0.85)], startPoint: .top, endPoint: .bottom)
+            // A scrim, so the words never depend on the picture behind them.
+            LinearGradient(colors: [SD.Colors.canvas.opacity(0), SD.Colors.canvas.opacity(0.88)],
+                           startPoint: .top, endPoint: .bottom)
                 .ignoresSafeArea()
+                .allowsHitTesting(false)
         )
+    }
+
+    // MARK: Snapshot
+
+    /// The frame on screen, as it is: the decoded picture from the camera (the
+    /// clean picture -- the AI view's marks are drawn by the app, not in the
+    /// frame), or in the demo the simulated scene, labelled as such. Nothing
+    /// is uploaded: it goes wherever the person shares it.
+    @MainActor private func takeSnapshot(_ source: CameraSource) {
+        let now = Date()
+        let stamp = now.formatted(date: .abbreviated, time: .shortened)
+        var shot: CameraSnapshot?
+        switch source.kind {
+        case .live:
+            guard session.reader.livenessModel.liveness.isLive, let image = session.reader.image else { return }
+            let simulated = session.reader.overlayModel.summary.simulated
+            shot = CameraSnapshot(image: image, title: device.name, taken: now,
+                                  caption: "\(device.name) · \(stamp)" + (simulated ? " · Simulated video" : ""),
+                                  simulated: simulated)
+        case .demo:
+            let frame = SimulatedFeedView.frame(preset: device.activePreset ?? "driver_safety",
+                                                alert: instrument.kind == .alert,
+                                                t: Date().timeIntervalSinceReferenceDate)
+                .frame(width: 640, height: 480)
+            let renderer = ImageRenderer(content: frame)
+            renderer.scale = 2
+            guard let image = renderer.uiImage else { return }
+            shot = CameraSnapshot(image: image, title: device.name, taken: now,
+                                  caption: "\(device.name) · \(stamp) · Simulated demo picture", simulated: true)
+        case .none:
+            return
+        }
+        shutterTaps += 1
+        if !UIAccessibility.isReduceMotionEnabled {
+            flash = true
+            sdWithAnimation(SD.Motion.gentle) { flash = false }
+        }
+        snapshot = shot
+    }
+}
+
+/// The snapshot control for a live stream: enabled only while the picture is
+/// live (a faded, stalled frame is not "the camera now"). Observes the
+/// liveness model only, never the per-frame reader.
+private struct LiveSnapshotButton: View {
+    @ObservedObject private var liveness: FeedLivenessModel
+    let action: () -> Void
+
+    init(reader: MJPEGReader, action: @escaping () -> Void) {
+        _liveness = ObservedObject(wrappedValue: reader.livenessModel)
+        self.action = action
+    }
+
+    var body: some View {
+        MediaControlButton(symbol: "camera.fill", title: "Snapshot", identifier: "camera.snapshot", action: action)
+            .disabled(!liveness.liveness.isLive)
+            .opacity(liveness.liveness.isLive ? 1 : 0.45)
+            .accessibilityHint(liveness.liveness.isLive ? "Takes a picture of the live view to share"
+                               : "Available while the picture is live")
+    }
+}
+
+/// The snapshot, to look at and share. Kept on this iPhone until shared.
+struct SnapshotSheet: View {
+    let snapshot: CameraSnapshot
+    @Environment(\.dismiss) private var dismiss
+    @State private var sharing = false
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: SD.Space.lg) {
+                    Image(uiImage: snapshot.image)
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .frame(maxWidth: .infinity)
+                        .clipShape(RoundedRectangle(cornerRadius: SD.Radius.lg, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: SD.Radius.lg, style: .continuous)
+                            .strokeBorder(SD.Colors.plateEdge, lineWidth: 1))
+                        .accessibilityLabel(snapshot.simulated ? "Snapshot of the simulated picture"
+                                            : "Snapshot of the camera")
+                    VStack(alignment: .leading, spacing: SD.Space.xs) {
+                        Text(snapshot.title)
+                            .font(SD.Typography.title)
+                            .foregroundStyle(SD.Colors.textPrimary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(snapshot.taken.formatted(date: .abbreviated, time: .shortened))
+                            .font(SD.Typography.callout)
+                            .foregroundStyle(SD.Colors.textSecondary)
+                        Label("Stays on this iPhone until you share it.", systemImage: "lock.fill")
+                            .font(SD.Typography.callout)
+                            .foregroundStyle(SD.Colors.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if snapshot.simulated {
+                            Label("Simulated picture, not from a real camera", systemImage: "testtube.2")
+                                .font(SD.Typography.callout)
+                                .foregroundStyle(SD.Colors.warning)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    Button {
+                        sharing = true
+                    } label: {
+                        Label("Share snapshot", systemImage: "square.and.arrow.up")
+                    }
+                    .buttonStyle(SDButtonStyle(kind: .primary))
+                    .accessibilityIdentifier("camera.snapshot.share")
+                }
+                .padding(SD.Space.md)
+            }
+            .orynScreen()
+            .navigationTitle("Snapshot")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+            .sheet(isPresented: $sharing) {
+                SnapshotShareSheet(image: snapshot.image, caption: snapshot.caption)
+                    .presentationDetents([.medium, .large])
+                    .ignoresSafeArea()
+            }
+        }
+        .tint(SD.Colors.accent)
     }
 }

@@ -74,7 +74,7 @@ private struct PresentationAlertBanner: View {
 
 struct PresentationModeView: View {
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     /// Everything shown, built by the screen underneath on every update.
     let content: PresentationSource
@@ -99,7 +99,7 @@ struct PresentationModeView: View {
         GeometryReader { geo in
             let landscape = geo.size.width > geo.size.height
             ZStack {
-                Color.black.ignoresSafeArea()
+                SD.Colors.canvas.ignoresSafeArea()
                 if landscape {
                     HStack(alignment: .top, spacing: SD.Space.md) {
                         VStack(spacing: SD.Space.sm) {
@@ -163,69 +163,114 @@ struct PresentationModeView: View {
                 self.requested = nil
             }
         }
-        .animation(SD.Motion.resolved(SD.Motion.status, reduceMotion: reduceMotion), value: alerting)
+        .sdAnimation(SD.Motion.status, value: alerting)
     }
 
     // MARK: Header: exit, mode, monitoring state, simulated
 
-    private var header: some View {
-        HStack(alignment: .center, spacing: SD.Space.sm) {
-            Button { dismiss() } label: {
-                Image(systemName: "xmark")
-                    .sdScaledFont(14, relativeTo: .subheadline, weight: .semibold)
-                    // Drawn in a fixed frame: past XXXL the glyph would overflow it.
-                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                    .foregroundStyle(SD.Colors.textPrimary)
-                    .frame(width: 40, height: 40)
-                    .sdFloatingSurface(Circle(), shadow: false)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
+    /// At accessibility sizes the header stacks: the close button and the
+    /// live chips on one row, then the mode and the state on lines of their
+    /// own, wrapping. Side by side they clipped ("Onli…", M13 AX audit).
+    @ViewBuilder private var header: some View {
+        if typeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: SD.Space.sm) {
+                HStack(alignment: .center, spacing: SD.Space.sm) {
+                    closeButton
+                    Spacer(minLength: SD.Space.xs)
+                    liveChips
+                }
+                modeLine
+                stateLine
             }
-            .buttonStyle(SDPressStyle(scale: 0.92))
-            .accessibilityLabel("Exit presentation")
-            .accessibilityIdentifier("present.close")
+        } else {
+            HStack(alignment: .center, spacing: SD.Space.sm) {
+                closeButton
+                VStack(alignment: .leading, spacing: 2) {
+                    modeLine
+                    stateLine
+                }
+                Spacer(minLength: SD.Space.xs)
+                liveChips
+            }
+        }
+    }
 
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Image(systemName: Preset.icon(for: Preset.split(content.activePreset).base))
-                        .sdScaledFont(13, relativeTo: .footnote, weight: .semibold)
-                        .foregroundStyle(SD.Colors.textSecondary)
-                        .accessibilityHidden(true)
-                    Text(content.modeTitle)
-                        .font(SD.Typography.headline)
-                        .foregroundStyle(SD.Colors.textPrimary)
-                        .lineLimit(2)
-                        .minimumScaleFactor(0.8)
-                }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Mode: \(content.modeTitle)")
-                .accessibilityIdentifier("present.mode")
-                HStack(spacing: 5) {
-                    Image(systemName: instrument.symbol)
-                        .foregroundStyle(instrument.kind.tint)
-                        .accessibilityHidden(true)
-                    Text(instrument.word)
-                        .foregroundStyle(SD.Colors.textPrimary)
-                    Text("· \(content.presence)")
-                        .foregroundStyle(SD.Colors.textSecondary)
-                }
-                .font(SD.Typography.callout.weight(.medium))
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(instrument.word)
-                .accessibilityValue(content.presence)
-                .accessibilityIdentifier("present.state")
+    private var closeButton: some View {
+        Button { dismiss() } label: {
+            Image(systemName: "xmark")
+                .sdScaledFont(14, relativeTo: .subheadline, weight: .semibold)
+                // Drawn in a fixed frame: past XXXL the glyph would overflow it.
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                .foregroundStyle(SD.Colors.textPrimary)
+                .frame(width: 44, height: 44)
+                .sdFloatingSurface(Circle(), shadow: false)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(SDPressStyle(scale: 0.92))
+        .accessibilityLabel("Exit presentation")
+        .accessibilityIdentifier("present.close")
+    }
+
+    private var modeLine: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Image(systemName: Preset.icon(for: Preset.split(content.activePreset).base))
+                .sdScaledFont(13, relativeTo: .footnote, weight: .semibold)
+                .foregroundStyle(SD.Colors.textSecondary)
+                .accessibilityHidden(true)
+            Text(content.modeTitle)
+                .font(SD.Typography.headline)
+                .foregroundStyle(SD.Colors.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Mode: \(content.modeTitle)")
+        .accessibilityIdentifier("present.mode")
+    }
+
+    /// "All clear · Online": wraps rather than truncating; at accessibility
+    /// sizes the presence goes on its own line.
+    private var stateLine: some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 5))
+        return layout {
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                Image(systemName: instrument.symbol)
+                    .foregroundStyle(instrument.kind.tint)
+                    .accessibilityHidden(true)
+                Text(instrument.word)
+                    .foregroundStyle(SD.Colors.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            Spacer(minLength: SD.Space.xs)
-            if content.hasLivePicture {
-                VStack(alignment: .trailing, spacing: 6) {
-                    MJPEGLiveIndicator(reader: session.reader, monitoringStopped: instrument.kind == .stopped)
-                    SimulatedBadgeIfNeeded(model: session.reader.overlayModel)
-                }
+            Text(typeSize.isAccessibilitySize ? content.presence : "· \(content.presence)")
+                .foregroundStyle(SD.Colors.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .font(SD.Typography.callout.weight(.medium))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(instrument.word)
+        .accessibilityValue(content.presence)
+        .accessibilityIdentifier("present.state")
+    }
+
+    /// The live state over the picture, as chips; capped at XX Large (they
+    /// sit beside the header, and the Large Content Viewer shows them larger).
+    @ViewBuilder private var liveChips: some View {
+        switch content.picture {
+        case .live:
+            VStack(alignment: .trailing, spacing: 6) {
+                MJPEGLiveIndicator(reader: session.reader, monitoringStopped: instrument.kind == .stopped)
+                SimulatedBadgeIfNeeded(model: session.reader.overlayModel)
+            }
+            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+            .accessibilityShowsLargeContentViewer()
+        case .demo:
+            FeedStatusBadge(text: "Simulated", dot: SD.Colors.warning)
                 .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+                .accessibilityLabel("Simulated demo picture, not from a camera")
                 .accessibilityShowsLargeContentViewer()
-            }
+        case .none:
+            EmptyView()
         }
     }
 
@@ -245,7 +290,8 @@ struct PresentationModeView: View {
         return ZStack {
             switch content.picture {
             case .demo:
-                SimulatedFeedView(preset: content.activePreset ?? "driver_safety", alert: alerting)
+                SimulatedFeedView(preset: content.activePreset ?? "driver_safety", alert: alerting,
+                                  showsBadge: false)
                     .aspectRatio(4 / 3, contentMode: .fit)
                     .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             case .live(let url):
@@ -264,7 +310,7 @@ struct PresentationModeView: View {
         .clipShape(shape)
         // Never a red outline around the live picture: the alert is the banner
         // beside it, the notification and the sound.
-        .overlay(shape.strokeBorder(Color.white.opacity(0.1), lineWidth: 1))
+        .overlay(shape.strokeBorder(SD.Colors.borderStrong, lineWidth: 1))
         .overlay(alignment: .topLeading) {
             if content.hasLivePicture, aiView {
                 AIViewChrome(model: session.reader.overlayModel, compact: true)
@@ -390,12 +436,13 @@ struct PresentationModeView: View {
                 }
                 Text(option.short)
                     .font(SD.Typography.label.weight(.semibold))
-                    .lineLimit(1)
+                    .fixedSize()
             }
             .foregroundStyle(option.selected ? SD.Colors.textOnAccent : SD.Colors.textPrimary)
             .padding(.horizontal, SD.Space.md)
             .frame(minHeight: 44)
-            .background(Capsule().fill(option.selected ? SD.Colors.accent : Color.white.opacity(0.1)))
+            .background(Capsule().fill(option.selected ? SD.Colors.accent : SD.Colors.field))
+            .overlay(Capsule().strokeBorder(option.selected ? Color.clear : SD.Colors.borderStrong, lineWidth: 1))
             .contentShape(Capsule())
         }
         .buttonStyle(SDPressStyle(scale: 0.95))
