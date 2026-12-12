@@ -132,9 +132,8 @@ struct SettingsView: View {
                 .accessibilityIdentifier("settings.deleteAccount")
             }
         }
-        .background(DSCardBackground())
         .clipShape(RoundedRectangle(cornerRadius: SD.Radius.lg, style: .continuous))
-        .sdElevation(0.8)
+        .background(DSCardBackground(lift: 0.8))
     }
 
     private var avatar: some View {

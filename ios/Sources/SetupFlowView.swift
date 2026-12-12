@@ -704,9 +704,8 @@ struct SetupFlowView: View {
                 .buttonStyle(DSRowButtonStyle())
                 .accessibilityIdentifier("setup.wifi.other")
             }
-            .background(DSCardBackground())
             .clipShape(RoundedRectangle(cornerRadius: SD.Radius.lg, style: .continuous))
-            .sdElevation(0.8)
+            .background(DSCardBackground(lift: 0.8))
         }
         .sheet(isPresented: $showPasswordEntry) {
             // The sheet keeps its own copy of what is typed: this screen
@@ -820,9 +819,8 @@ struct SetupFlowView: View {
                     .accessibilityAddTraits(chosenMode == mode.id ? .isSelected : [])
                 }
             }
-            .background(DSCardBackground())
             .clipShape(RoundedRectangle(cornerRadius: SD.Radius.lg, style: .continuous))
-            .sdElevation(0.8)
+            .background(DSCardBackground(lift: 0.8))
             Button("Start watching") { if let chosenMode { flow.chooseMode(chosenMode) } }
                 .buttonStyle(SDButtonStyle(kind: .primary))
                 .disabled(chosenMode == nil)

@@ -32,7 +32,9 @@ struct AuthView: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                AnimatedBrandBackground()
+                // The plain warm page: grey text over the blue wash at the top
+                // measured below the accessibility audit's contrast threshold.
+                SD.Colors.background.ignoresSafeArea()
 
                 ScrollView {
                     VStack(spacing: 0) {
@@ -93,7 +95,7 @@ struct AuthView: View {
             Text(isSignup
                  ? "One account for your SensorDyme devices, their alerts and their history."
                  : "Sign in to see your devices and what they're watching for.")
-                .font(SD.Typography.callout)
+                .font(SD.Typography.body)
                 .foregroundStyle(SD.Colors.textSecondary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
@@ -160,13 +162,12 @@ struct AuthView: View {
                     }
                 }
             }
-            .background(DSCardBackground(radius: SD.Radius.lg))
+            .background(DSCardBackground(radius: SD.Radius.lg, lift: 0.8))
             .overlay(
                 RoundedRectangle(cornerRadius: SD.Radius.lg, style: .continuous)
                     .strokeBorder(errorMessage != nil ? SD.Colors.danger.opacity(0.5)
                                   : focus != nil ? SD.Colors.borderFocus : Color.clear, lineWidth: 1)
             )
-            .sdElevation(0.8)
             .sdAnimation(SD.Motion.gentle, value: focus)
 
             // Stated up front rather than as a failure after they hit the button.

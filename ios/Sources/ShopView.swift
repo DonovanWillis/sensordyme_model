@@ -104,8 +104,7 @@ struct ShopView: View {
             }
             .padding(SD.Space.md)
         }
-        .background(DSCardBackground())
-        .sdElevation(0.8)
+        .background(DSCardBackground(lift: 0.8))
     }
 
     private var price: some View {
@@ -315,8 +314,7 @@ struct ShopView: View {
                 orderRow(order)
             }
         }
-        .background(DSCardBackground())
-        .sdElevation(0.8)
+        .background(DSCardBackground(lift: 0.8))
     }
 
     private func orderRow(_ order: Order) -> some View {

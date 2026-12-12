@@ -97,9 +97,8 @@ struct DSGroup<Content: View>: View {
                 content
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(DSCardBackground())
             .clipShape(RoundedRectangle(cornerRadius: SD.Radius.lg, style: .continuous))
-            .sdElevation(0.8)
+            .background(DSCardBackground(lift: 0.8))
             if let footer {
                 Text(footer)
                     .font(SD.Typography.caption)
@@ -112,18 +111,28 @@ struct DSGroup<Content: View>: View {
     }
 }
 
-/// The white card itself: surface, hairline. The shadow is the caller's
-/// (`sdElevation`), so a card inside a card does not lift twice.
+/// The white card itself: surface, hairline and, with `lift`, its shadow.
+/// The shadow belongs to the shape only: `sdElevation` on a whole card also
+/// shadows every glyph in it, a grey halo that lowered the measured contrast
+/// of its text (seen in the accessibility audit). No lift for a card inside a
+/// card, so it does not lift twice.
 struct DSCardBackground: View {
     var radius: CGFloat = SD.Radius.lg
+    var lift: CGFloat = 0
 
     var body: some View {
-        RoundedRectangle(cornerRadius: radius, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        if lift > 0 {
+            card(shape).sdElevation(lift)
+        } else {
+            card(shape)
+        }
+    }
+
+    private func card(_ shape: RoundedRectangle) -> some View {
+        shape
             .fill(SD.Colors.surface)
-            .overlay(
-                RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .strokeBorder(SD.Colors.border.opacity(0.8), lineWidth: 0.5)
-            )
+            .overlay(shape.strokeBorder(SD.Colors.border.opacity(0.8), lineWidth: 0.5))
     }
 }
 
@@ -133,8 +142,7 @@ extension View {
         self
             .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(DSCardBackground(radius: radius))
-            .sdElevation(0.8)
+            .background(DSCardBackground(radius: radius, lift: 0.8))
     }
 }
 
@@ -572,8 +580,11 @@ struct DSOptionCard: View {
                     .foregroundStyle(SD.Colors.textPrimary)
                     .fixedSize(horizontal: false, vertical: true)
                 if let subtitle {
+                    // Callout, not caption: these choices are read, not skimmed,
+                    // and 12 pt grey over the card measured below the
+                    // accessibility audit's contrast threshold on sign-in.
                     Text(subtitle)
-                        .font(SD.Typography.caption)
+                        .font(SD.Typography.callout)
                         .foregroundStyle(SD.Colors.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -799,12 +810,12 @@ struct DSComposer: View {
             .background(
                 RoundedRectangle(cornerRadius: 24, style: .continuous)
                     .fill(SD.Colors.surface)
+                    .sdElevation(0.6)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 24, style: .continuous)
                     .strokeBorder(focus.wrappedValue ? SD.Colors.borderFocus : SD.Colors.borderStrong, lineWidth: 1)
             )
-            .sdElevation(0.6)
             .sdAnimation(SD.Motion.gentle, value: focus.wrappedValue)
 
             if JupiterPrompt.showsCount(text) {

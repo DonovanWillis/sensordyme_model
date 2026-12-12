@@ -81,9 +81,13 @@ struct AIConfigureView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: SD.Space.lg) {
-                        deviceContext
+                        deviceContext.id("jupiter.top")
                         if conversing {
                             conversation
+                            // The next question, at the end of the thread
+                            // like a reply box.
+                            composer
+                                .padding(.top, SD.Space.sm)
                         } else {
                             welcome
                         }
@@ -91,35 +95,19 @@ struct AIConfigureView: View {
                     }
                     .padding(.horizontal, SD.Space.md)
                     .padding(.top, SD.Space.xs)
-                    .padding(.bottom, SD.Space.lg)
+                    .padding(.bottom, SD.Space.xl)
                     .animation(SD.Motion.resolved(SD.Motion.standard, reduceMotion: reduceMotion), value: phase)
                     .animation(SD.Motion.resolved(SD.Motion.standard, reduceMotion: reduceMotion), value: conversing)
                 }
                 .scrollDismissesKeyboard(.interactively)
                 .onChange(of: thinking) { _, isThinking in
-                    // A new request: bring its answer into view as it arrives.
+                    // A new request starts a new thread: back to its top, the
+                    // request just under the device it is for.
                     guard isThinking else { return }
-                    sdWithAnimation(SD.Motion.standard) { proxy.scrollTo("jupiter.request", anchor: .top) }
+                    sdWithAnimation(SD.Motion.standard) { proxy.scrollTo("jupiter.top", anchor: .top) }
                 }
             }
             .orynScreen()
-            // The input stays above the keyboard and the home indicator, like
-            // any conversation: always one thumb away.
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                DSComposer(text: $draft,
-                           placeholder: conversing ? "Ask something else" : "Describe what to watch for",
-                           busy: thinking, focus: $composerFocused) {
-                    send()
-                }
-                .padding(.horizontal, SD.Space.md)
-                .padding(.top, SD.Space.xs)
-                .padding(.bottom, SD.Space.xs)
-                .background(
-                    SD.Colors.background
-                        .shadow(color: SD.Colors.shadow, radius: 8, y: -4)
-                        .ignoresSafeArea(edges: .bottom)
-                )
-            }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .principal) {
@@ -210,6 +198,16 @@ struct AIConfigureView: View {
     /// Before the first request: who Jupiter is and what it does, in two
     /// sentences, then what it can really be asked (JupiterSuggestions, from
     /// the policy grammar) and one request it refuses, labelled as such.
+    /// The input, in the page rather than pinned over it: under the heading
+    /// before the first question, at the end of the thread after it.
+    private var composer: some View {
+        DSComposer(text: $draft,
+                   placeholder: conversing ? "Ask something else" : "Describe what to watch for",
+                   busy: thinking, focus: $composerFocused) {
+            send()
+        }
+    }
+
     private var welcome: some View {
         VStack(alignment: .leading, spacing: SD.Space.xl) {
             VStack(alignment: .leading, spacing: SD.Space.md) {
@@ -227,6 +225,8 @@ struct AIConfigureView: View {
                 }
             }
             .padding(.top, SD.Space.sm)
+
+            composer
 
             DSGroup("Try asking") {
                 ForEach(Array(JupiterSuggestions.supported.enumerated()), id: \.element.id) { index, suggestion in
@@ -296,12 +296,6 @@ struct AIConfigureView: View {
     // MARK: Conversation
 
     @ViewBuilder private var conversation: some View {
-        if phase != .asking {
-            JupiterPhaseStrip(phase: phase)
-                .dsCard(padding: SD.Space.sm + 2, radius: SD.Radius.md)
-                .transition(.opacity)
-        }
-
         // The person's request, as they sent it.
         DSBubble(role: .person) {
             Text(prompt)
@@ -312,6 +306,14 @@ struct AIConfigureView: View {
         .accessibilityLabel("You asked: \(prompt)")
         .accessibilityIdentifier("jupiter.request")
         .id("jupiter.request")
+
+        // Where the request is, under it like a message's delivery status:
+        // the scroll to the request on send keeps it in view, not under the bar.
+        if phase != .asking {
+            JupiterPhaseStrip(phase: phase)
+                .dsCard(padding: SD.Space.sm + 2, radius: SD.Radius.md)
+                .transition(.opacity)
+        }
 
         if thinking {
             // The request is in flight, and that is all this says: no
@@ -536,8 +538,7 @@ struct AIConfigureView: View {
                 .padding(.vertical, SD.Space.sm)
                 .accessibilityIdentifier("jupiter.ruleControls")
             }
-            .background(DSCardBackground())
-            .sdElevation(0.8)
+            .background(DSCardBackground(lift: 0.8))
             // Settled once activated: what was sent is what the device runs.
             .disabled(applied || activating)
         }
