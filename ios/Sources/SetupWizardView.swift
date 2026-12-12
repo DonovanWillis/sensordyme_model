@@ -23,6 +23,7 @@ struct SetupWizardView: View {
     @State private var errorMessage: String?
     @State private var showBluetoothSetup = false
     @State private var showSetupPage = false
+    @FocusState private var claimFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -30,7 +31,7 @@ struct SetupWizardView: View {
             // Scrolls: at accessibility text sizes a step is taller than the
             // screen, and the fixed layout pushed its title under the bar.
             ScrollView {
-                VStack(alignment: .leading, spacing: SD.Space.lg) {
+                VStack(alignment: .leading, spacing: SD.Space.xl) {
                     progressBar
 
                     Group {
@@ -47,16 +48,14 @@ struct SetupWizardView: View {
                                               removal: .move(edge: .leading).combined(with: .opacity)))
 
                     if let errorMessage {
-                        Label(errorMessage, systemImage: "exclamationmark.circle.fill")
-                            .font(SD.Typography.callout)
-                            .foregroundStyle(SD.Colors.danger)
-                            .fixedSize(horizontal: false, vertical: true)
+                        DSNotice(errorMessage, symbol: "exclamationmark.circle.fill", tone: .danger)
+                            .accessibilityElement(children: .combine)
                             .accessibilityLabel("Error: \(errorMessage)")
                             .accessibilityIdentifier("wizard.error")
                     }
                 }
                 .padding(.horizontal, SD.Space.md)
-                .padding(.top, SD.Space.md)
+                .padding(.top, SD.Space.sm)
                 .padding(.bottom, SD.Space.xl)
                 .animation(SD.Motion.resolved(SD.Motion.spatial, reduceMotion: reduceMotion), value: step)
             }
@@ -82,8 +81,13 @@ struct SetupWizardView: View {
                     }
                 }
                 .padding(.horizontal, SD.Space.md)
-                .padding(.vertical, SD.Space.sm)
-                .background(SD.Colors.background)
+                .padding(.top, SD.Space.sm)
+                .padding(.bottom, SD.Space.xs)
+                .background(
+                    SD.Colors.background
+                        .shadow(color: SD.Colors.shadow, radius: 8, y: -4)
+                        .ignoresSafeArea(edges: .bottom)
+                )
             }
             .sheet(isPresented: $showSetupPage) {
                 if let setup = Self.setupURL(token: state.deviceToken) {
@@ -91,7 +95,7 @@ struct SetupWizardView: View {
                 }
             }
             .orynScreen()
-            .navigationTitle("Set up device")
+            .navigationTitle("Add a device")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
@@ -109,18 +113,24 @@ struct SetupWizardView: View {
         }
     }
 
-    /// Four hairline segments and the step in words: calm, and never ahead
-    /// of what has actually happened.
+    /// Four segments and the step in words: calm, and never ahead of what
+    /// has actually happened.
     private var progressBar: some View {
         VStack(alignment: .leading, spacing: SD.Space.xs) {
-            Text(step == .done ? "Paired" : "Step \(min(step.rawValue, 3) + 1) of 4")
-                .font(SD.Typography.caption.weight(.medium).monospacedDigit())
-                .foregroundStyle(SD.Colors.textTertiary)
+            HStack(alignment: .firstTextBaseline) {
+                Text(step == .done ? "Paired" : "Step \(min(step.rawValue, 3) + 1) of 4")
+                    .font(SD.Typography.caption.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(SD.Colors.textTertiary)
+                Spacer(minLength: SD.Space.xs)
+                Text(stepName)
+                    .font(SD.Typography.caption)
+                    .foregroundStyle(SD.Colors.textSecondary)
+            }
             HStack(spacing: 4) {
                 ForEach(0..<4, id: \.self) { index in
                     Capsule()
                         .fill(index <= min(step.rawValue, 3) ? SD.Colors.accent : SD.Colors.borderStrong)
-                        .frame(height: 2)
+                        .frame(height: 4)
                 }
             }
             .accessibilityHidden(true)
@@ -128,34 +138,23 @@ struct SetupWizardView: View {
         .accessibilityElement(children: .combine)
     }
 
-    /// One step: a symbol on a quiet tile, what to do, why. No animated
+    private var stepName: String {
+        switch step {
+        case .power: "Power"
+        case .hotspot: "Setup network"
+        case .wifi: "Your Wi-Fi"
+        case .pair, .done: "Your account"
+        }
+    }
+
+    /// One step: a symbol in a soft circle, what to do, why. No animated
     /// illustration: the person is doing something with their hands.
     private func stepBody(icon: String, title: String, text: String) -> some View {
-        VStack(alignment: .leading, spacing: SD.Space.md) {
-            Image(systemName: icon)
-                .sdScaledFont(24, relativeTo: .title, weight: .regular)
-                .foregroundStyle(SD.Colors.textPrimary)
-                .frame(width: 60, height: 60)
-                .background(
-                    RoundedRectangle(cornerRadius: SD.Radius.xl, style: .continuous)
-                        .fill(SD.Colors.surfaceRaised)
-                )
-                .accessibilityHidden(true)
-            Text(title)
-                .sdScaledFont(28, relativeTo: .title, weight: .semibold)
-                .foregroundStyle(SD.Colors.textPrimary)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityAddTraits(.isHeader)
-            Text(text)
-                .font(SD.Typography.body)
-                .foregroundStyle(SD.Colors.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        DSHero(symbol: icon, tone: .accent, title: title, detail: text)
     }
 
     private var powerStep: some View {
-        VStack(alignment: .leading, spacing: SD.Space.md) {
+        VStack(alignment: .leading, spacing: SD.Space.lg) {
             stepBody(
                 icon: "power",
                 title: "Power it on",
@@ -166,31 +165,23 @@ struct SetupWizardView: View {
             )
             if !state.isDemo {
                 // Two ways on from here, said as such: Bluetooth (the shipped
-                // default) in its own surface, the setup network below it.
-                SDCard {
-                    VStack(alignment: .leading, spacing: SD.Space.sm) {
-                        SDEyebrow("Recommended")
-                        Text("Set up over Bluetooth")
-                            .font(SD.Typography.headline)
-                            .foregroundStyle(SD.Colors.textPrimary)
-                            .accessibilityAddTraits(.isHeader)
-                        Text("For a new SensorDyme: the app finds it, checks the setup code on its label and gives it your Wi-Fi, encrypted.")
-                            .font(SD.Typography.callout)
-                            .foregroundStyle(SD.Colors.textSecondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Button {
-                            showBluetoothSetup = true
-                        } label: {
-                            Label("Set up over Bluetooth", systemImage: "dot.radiowaves.left.and.right")
-                        }
-                        .buttonStyle(SDButtonStyle(kind: .secondary))
-                        .accessibilityIdentifier("wizard.bluetooth")
-                    }
+                // default) as the recommended choice, the setup network below it.
+                Button {
+                    showBluetoothSetup = true
+                } label: {
+                    DSOptionCard(symbol: "dot.radiowaves.left.and.right", tone: .accent,
+                                 title: "Set up over Bluetooth",
+                                 subtitle: "For a new SensorDyme: the app finds it, checks the setup code on its label and gives it your Wi-Fi, encrypted.",
+                                 badge: "Recommended")
                 }
-                Text("Or use its setup network (older devices): once it has started, continue below.")
+                .buttonStyle(SDPressStyle(scale: 0.98))
+                .accessibilityIdentifier("wizard.bluetooth")
+                Label("Or use its setup network (older devices): once it has started, continue below.",
+                      systemImage: "wifi.router")
                     .font(SD.Typography.caption)
                     .foregroundStyle(SD.Colors.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, SD.Space.xxs)
             }
         }
         .sheet(isPresented: $showBluetoothSetup) {
@@ -259,6 +250,7 @@ struct SetupWizardView: View {
                     .font(SD.Typography.caption)
                     .foregroundStyle(SD.Colors.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, SD.Space.xxs)
             }
         }
     }
@@ -284,16 +276,22 @@ struct SetupWizardView: View {
             )
             if !state.isDemo {
                 TextField("1A2B-3C4D-5E6F", text: $claimCode)
-                    .font(.title3.monospaced())
-                    .multilineTextAlignment(.leading)
+                    .font(SD.Typography.title.monospaced())
+                    .multilineTextAlignment(.center)
                     .autocapitalization(.allCharacters)
                     .autocorrectionDisabled()
-                    .padding(.horizontal, SD.Space.md)
-                    .frame(minHeight: 56)
-                    .background(RoundedRectangle(cornerRadius: SD.Radius.lg, style: .continuous).fill(SD.Colors.field))
+                    .focused($claimFocused)
+                    .padding(.vertical, SD.Space.xs)
+                    .sdFieldSurface(focused: claimFocused)
                     // Its placeholder is an example code, which VoiceOver read as the field's name.
                     .accessibilityLabel("Claim code")
                     .accessibilityIdentifier("wizard.claimCode")
+                Label("The claim code links this SensorDyme to your account. It's on the card in the box.",
+                      systemImage: "creditcard")
+                    .font(SD.Typography.caption)
+                    .foregroundStyle(SD.Colors.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, SD.Space.xxs)
             }
         }
     }
@@ -302,30 +300,13 @@ struct SetupWizardView: View {
     /// reporting and watching is the device screen's to say, from its own
     /// telemetry; this screen used to promise "online, watching" on a claim.
     private var doneStep: some View {
-        VStack(alignment: .leading, spacing: SD.Space.md) {
-            Image(systemName: "checkmark")
-                .sdScaledFont(24, relativeTo: .title, weight: .semibold)
-                .foregroundStyle(SD.Colors.textPrimary)
-                .frame(width: 60, height: 60)
-                .background(
-                    RoundedRectangle(cornerRadius: SD.Radius.xl, style: .continuous)
-                        .fill(SD.Colors.surfaceRaised)
-                )
-                .accessibilityHidden(true)
-            // The demo pairs nothing: it says so rather than claiming a pairing.
-            Text(state.isDemo ? "Demo device ready" : "Paired to your account")
-                .sdScaledFont(28, relativeTo: .title, weight: .semibold)
-                .foregroundStyle(SD.Colors.textPrimary)
-                .accessibilityAddTraits(.isHeader)
-            Text(state.isDemo
-                 ? "Nothing was paired: this is the simulated demo device, with simulated footage and events, clearly labelled."
-                 : "Open it to see whether it's reporting and what it's watching for. Modes, alerts and reports are all on its screen.")
-                .font(SD.Typography.body)
-                .foregroundStyle(SD.Colors.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .transition(.opacity)
+        // The demo pairs nothing: it says so rather than claiming a pairing.
+        DSHero(symbol: "checkmark", tone: .accent,
+               title: state.isDemo ? "Demo device ready" : "Paired to your account",
+               detail: state.isDemo
+                   ? "Nothing was paired: this is the simulated demo device, with simulated footage and events, clearly labelled."
+                   : "Open it to see whether it's reporting and what it's watching for. Modes, alerts and reports are all on its screen.")
+            .transition(.opacity)
     }
 
     private func advance() {

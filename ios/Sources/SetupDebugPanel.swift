@@ -22,17 +22,22 @@ struct SetupDebugPanel: View {
             Button {
                 sdWithAnimation(SD.Motion.standard) { expanded.toggle() }
             } label: {
-                HStack(spacing: SD.Space.xxs) {
-                    Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                        .font(.caption2)
-                    Text("Connection details")
+                HStack(spacing: SD.Space.xs) {
+                    Image(systemName: "wrench.and.screwdriver")
                         .font(SD.Typography.caption)
+                        .accessibilityHidden(true)
+                    Text("Connection details")
+                        .font(SD.Typography.caption.weight(.medium))
                     Spacer()
                     Text(summary)
                         .font(SD.Typography.caption)
                         .foregroundStyle(SD.Colors.textTertiary)
+                    Image(systemName: "chevron.down")
+                        .font(.caption2.weight(.semibold))
+                        .rotationEffect(.degrees(expanded ? 0 : -90))
+                        .accessibilityHidden(true)
                 }
-                .foregroundStyle(SD.Colors.textSecondary)
+                .foregroundStyle(SD.Colors.textTertiary)
                 // The dead-gap bug again, in code written to help debug it.
                 // Without these the target is the chevron glyph and the two
                 // text runs; the wide gap between them — most of the row — is
@@ -62,14 +67,17 @@ struct SetupDebugPanel: View {
                         row("Last error", failure)
                     }
                 }
-                .padding(.leading, SD.Space.sm)
+                .padding(SD.Space.sm)
+                .background(
+                    RoundedRectangle(cornerRadius: SD.Radius.md, style: .continuous)
+                        .fill(SD.Colors.surfaceRaised)
+                )
+                .transition(.opacity)
             }
         }
-        .padding(SD.Space.sm)
-        .background(
-            RoundedRectangle(cornerRadius: SD.Radius.sm)
-                .fill(SD.Colors.surfaceRaised)
-        )
+        .padding(.horizontal, SD.Space.xxs)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("setup.details")
     }
 
     private func row(_ name: String, _ value: String) -> some View {
