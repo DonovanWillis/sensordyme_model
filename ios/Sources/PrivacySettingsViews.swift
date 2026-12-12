@@ -14,58 +14,61 @@ struct AccountDeletionView: View {
     @FocusState private var passwordFocused: Bool
 
     var body: some View {
-        Form {
-            Group {
-                Section {
-                    bullets(AccountDeletion.deleted, symbol: "trash")
-                } header: {
-                    Text("Deleted from the server")
+        ScrollView {
+            VStack(alignment: .leading, spacing: SD.Space.xl) {
+                DSHero(symbol: "person.crop.circle.badge.xmark", tone: .danger, title: "Delete your account",
+                       detail: "Here is exactly what happens, before anything does.")
+                DSGroup("Deleted from the server") {
+                    bullets(AccountDeletion.deleted, symbol: "trash.fill", tone: .danger)
                 }
-                Section {
-                    bullets(AccountDeletion.released, symbol: "arrow.uturn.left")
-                } header: {
-                    Text("Released")
+                DSGroup("Released") {
+                    bullets(AccountDeletion.released, symbol: "arrow.uturn.left", tone: .accent)
                 }
-                Section {
-                    bullets(AccountDeletion.notDeleted, symbol: "exclamationmark.triangle")
-                } header: {
-                    Text("Not deleted")
-                } footer: {
-                    Text("To remove what a device keeps, reset it before you give it away.")
+                DSGroup("Not deleted", footer: "To remove what a device keeps, reset it before you give it away.") {
+                    bullets(AccountDeletion.notDeleted, symbol: "exclamationmark.triangle.fill", tone: .warning)
                 }
-                Section {
+                VStack(alignment: .leading, spacing: SD.Space.xs) {
+                    Text("Confirm with your password")
+                        .font(SD.Typography.headline)
+                        .foregroundStyle(SD.Colors.textPrimary)
+                        .padding(.horizontal, SD.Space.xxs)
+                        .accessibilityAddTraits(.isHeader)
                     SecureField("Password", text: $password)
                         .textContentType(.password)
                         .focused($passwordFocused)
+                        .sdFieldSurface(focused: passwordFocused)
                         .accessibilityIdentifier("settings.delete.password")
+                    Text("Signed in as \(state.accountEmail).")
+                        .font(SD.Typography.caption)
+                        .foregroundStyle(SD.Colors.textTertiary)
+                        .padding(.horizontal, SD.Space.xxs)
                     if let problem {
-                        Label(problem, systemImage: "exclamationmark.circle")
-                            .font(SD.Typography.caption)
-                            .foregroundStyle(SD.Colors.danger)
-                            .fixedSize(horizontal: false, vertical: true)
+                        DSNotice(problem, symbol: "exclamationmark.circle.fill", tone: .danger)
                             .accessibilityIdentifier("settings.delete.problem")
                     }
-                    Button(role: .destructive) {
-                        passwordFocused = false
-                        confirm = true
-                    } label: {
-                        if deleting {
-                            HStack { ProgressView(); Text("Deleting…") }
-                        } else {
-                            Text("Delete account")
-                        }
-                    }
-                    .disabled(!AccountDeletion.canSubmit(password: password, deleting: deleting))
-                    .accessibilityIdentifier("settings.delete.submit")
-                } header: {
-                    Text("Confirm with your password")
-                } footer: {
-                    Text("Signed in as \(state.accountEmail).")
                 }
+                Button(role: .destructive) {
+                    passwordFocused = false
+                    confirm = true
+                } label: {
+                    if deleting {
+                        HStack(spacing: SD.Space.xs) {
+                            ProgressView().tint(SD.Colors.danger)
+                            Text("Deleting…")
+                        }
+                    } else {
+                        Text("Delete account")
+                    }
+                }
+                .buttonStyle(SDButtonStyle(kind: .destructive))
+                .disabled(!AccountDeletion.canSubmit(password: password, deleting: deleting))
+                .accessibilityIdentifier("settings.delete.submit")
             }
-            .orynRows()
+            .dsPageColumn()
+            .padding(.top, SD.Space.sm)
         }
-        .orynFormStyle()
+        .scrollDismissesKeyboard(.interactively)
+        .orynScreen()
         .navigationTitle("Delete account")
         .navigationBarTitleDisplayMode(.inline)
         .confirmationDialog(AccountDeletion.confirmTitle, isPresented: $confirm, titleVisibility: .visible) {
@@ -76,17 +79,23 @@ struct AccountDeletionView: View {
         }
     }
 
-    private func bullets(_ items: [String], symbol: String) -> some View {
-        ForEach(items, id: \.self) { item in
-            Label {
+    private func bullets(_ items: [String], symbol: String, tone: DSTone) -> some View {
+        ForEach(Array(items.enumerated()), id: \.element) { index, item in
+            if index > 0 { DSRowDivider(inset: SD.Space.md + 22 + SD.Space.sm) }
+            HStack(alignment: .firstTextBaseline, spacing: SD.Space.sm) {
+                Image(systemName: symbol)
+                    .sdScaledFont(13, relativeTo: .footnote, weight: .semibold)
+                    .foregroundStyle(tone.tint)
+                    .frame(width: 22)
+                    .accessibilityHidden(true)
                 Text(item)
                     .font(SD.Typography.callout)
                     .foregroundStyle(SD.Colors.textPrimary)
                     .fixedSize(horizontal: false, vertical: true)
-            } icon: {
-                Image(systemName: symbol)
-                    .foregroundStyle(SD.Colors.textTertiary)
+                Spacer(minLength: 0)
             }
+            .padding(.horizontal, SD.Space.md)
+            .padding(.vertical, SD.Space.sm)
         }
     }
 
@@ -110,6 +119,25 @@ struct AccountDeletionView: View {
 
 // MARK: - Camera while monitoring is stopped (M8.4, owner Decision C)
 
+/// Settings → Privacy & security → Camera while monitoring is stopped: the
+/// account's devices, each with the switch their own report sets.
+struct CameraPrivacySettingsView: View {
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: SD.Space.xl) {
+                DSHero(symbol: "video.slash.fill", tone: .neutral, title: "Camera while stopped",
+                       detail: "Whether a device's camera can still be watched from this app while its monitoring is stopped.")
+                CameraModeSection()
+            }
+            .dsPageColumn()
+            .padding(.top, SD.Space.sm)
+        }
+        .orynScreen()
+        .navigationTitle("Camera privacy")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
 /// The account's devices, each with its "Camera only while stopped" switch.
 /// Read from the account (GET /v1/devices), so it is the device's own report.
 struct CameraModeSection: View {
@@ -119,31 +147,39 @@ struct CameraModeSection: View {
     @State private var loaded = false
 
     var body: some View {
-        Section {
+        DSGroup("Your devices",
+                footer: "Off by default: while monitoring is stopped, the app shows no camera picture. Turned on, you can still watch the live camera then; nothing is monitored and no alerts are raised. The switch shows what the device reports.") {
             if !loaded {
-                HStack { ProgressView().controlSize(.small); Text("Asking your devices…") }
-                    .font(SD.Typography.caption)
-                    .foregroundStyle(SD.Colors.textSecondary)
+                HStack(spacing: SD.Space.sm) {
+                    ProgressView().controlSize(.small)
+                    Text("Asking your devices…")
+                        .font(SD.Typography.callout)
+                        .foregroundStyle(SD.Colors.textSecondary)
+                }
+                .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+                .padding(.horizontal, SD.Space.md)
+                .accessibilityElement(children: .combine)
             } else if let loadProblem {
-                Label(loadProblem, systemImage: "exclamationmark.circle")
-                    .font(SD.Typography.caption)
-                    .foregroundStyle(SD.Colors.danger)
-                    .fixedSize(horizontal: false, vertical: true)
-                Button("Try again") { Task { await load() } }
-                    .font(SD.Typography.caption.weight(.semibold))
-                    .accessibilityIdentifier("cameraMode.retry")
+                VStack(alignment: .leading, spacing: SD.Space.sm) {
+                    DSNotice(loadProblem, symbol: "exclamationmark.circle.fill", tone: .danger)
+                    Button("Try again") { Task { await load() } }
+                        .buttonStyle(SDButtonStyle(kind: .secondary, fullWidth: false))
+                        .accessibilityIdentifier("cameraMode.retry")
+                }
+                .padding(SD.Space.sm)
             } else if devices.isEmpty {
                 Text("No devices on this account.")
-                    .font(SD.Typography.caption)
+                    .font(SD.Typography.callout)
                     .foregroundStyle(SD.Colors.textSecondary)
+                    .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+                    .padding(.horizontal, SD.Space.md)
             }
-            ForEach(devices) { device in
+            ForEach(Array(devices.enumerated()), id: \.element.id) { index, device in
+                if index > 0 { DSRowDivider(inset: SD.Space.md) }
                 CameraModeRow(device: device) { await load() }
+                    .padding(.horizontal, SD.Space.md)
+                    .padding(.vertical, SD.Space.sm)
             }
-        } header: {
-            Text("Camera while monitoring is stopped")
-        } footer: {
-            Text("Off by default: while monitoring is stopped, the app shows no camera picture. Turned on, you can still watch the live camera then; nothing is monitored and no alerts are raised. The switch shows what the device reports.")
         }
         .task { await load() }
     }
@@ -182,33 +218,21 @@ struct CameraModeRow: View {
                     get: { CameraModeControl.switchOn(presentation) },
                     set: { handle(CameraModeControl.toggled(to: $0, presentation: presentation, sending: sending)) }
                 )) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Camera only while stopped")
-                            .font(SD.Typography.body)
-                        Text(device.name)
-                            .font(SD.Typography.caption)
-                            .foregroundStyle(SD.Colors.textTertiary)
-                    }
+                    title
                 }
                 .disabled(!CameraModeControl.switchEnabled(presentation, sending: sending))
                 .accessibilityIdentifier("settings.cameraMode.\(device.id)")
                 .sdSwitchTint()
             } else {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Camera only while stopped")
-                        .font(SD.Typography.body)
-                    Text(device.name)
-                        .font(SD.Typography.caption)
-                        .foregroundStyle(SD.Colors.textTertiary)
-                }
+                title
             }
-            Label(presentation.title, systemImage: presentation.kind == .cameraOnly ? "video" : "video.slash")
+            Label(presentation.title, systemImage: presentation.kind == .cameraOnly ? "video.fill" : "video.slash.fill")
                 .font(SD.Typography.caption.weight(.semibold))
                 .foregroundStyle(presentation.kind == .cameraOnly ? SD.Colors.warning : SD.Colors.textSecondary)
                 .accessibilityIdentifier("settings.cameraMode.state")
             Text(note ?? presentation.detail)
                 .font(SD.Typography.caption)
-                .foregroundStyle(SD.Colors.textSecondary)
+                .foregroundStyle(SD.Colors.textTertiary)
                 .fixedSize(horizontal: false, vertical: true)
             if let refusal {
                 Label(refusal.message, systemImage: "exclamationmark.circle")
@@ -218,7 +242,6 @@ struct CameraModeRow: View {
                     .accessibilityIdentifier("settings.cameraMode.problem")
             }
         }
-        .padding(.vertical, SD.Space.xxs)
         .confirmationDialog(CameraModeControl.confirmTitle, isPresented: $askToConfirm, titleVisibility: .visible) {
             Button(CameraModeControl.confirmButton) { handle(CameraModeControl.confirmedOn) }
             Button("Cancel", role: .cancel) {}
@@ -228,6 +251,20 @@ struct CameraModeRow: View {
         .onChange(of: presentation) { _, now in
             // The device's report caught up with what was sent: drop the note.
             if !now.pending { note = nil }
+        }
+    }
+
+    private var title: some View {
+        HStack(spacing: SD.Space.sm) {
+            DSIconTile(symbol: "video.fill", tone: .neutral)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(device.name)
+                    .font(SD.Typography.body)
+                    .foregroundStyle(SD.Colors.textPrimary)
+                Text("Camera only while stopped")
+                    .font(SD.Typography.caption)
+                    .foregroundStyle(SD.Colors.textTertiary)
+            }
         }
     }
 

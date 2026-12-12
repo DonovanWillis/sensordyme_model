@@ -28,23 +28,26 @@ struct DemoTriggerView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: SD.Space.md) {
-                    intro
+                VStack(alignment: .leading, spacing: SD.Space.xl) {
+                    // M8.4: the event is simulated; only the app's handling of it is real.
+                    DSHero(symbol: "bell.and.waves.left.and.right.fill", tone: .accent, title: "Rehearse an alert",
+                           detail: "Each one creates a simulated event and sends it through the app's own alert handling: its severity, the notification and the timeline. No camera or device detects anything and no device buzzer sounds; the iPhone may play its alert sound, on a notification marked Simulated.")
                     if !notifier.authorized {
                         permissionCard
                     }
-                    ForEach(DemoScenario.allCases) { scenario in
-                        scenarioRow(scenario)
+                    DSGroup("Scenarios") {
+                        ForEach(Array(DemoScenario.allCases.enumerated()), id: \.element.id) { index, scenario in
+                            if index > 0 { DSRowDivider(inset: SD.Space.md + 40 + SD.Space.sm) }
+                            scenarioRow(scenario)
+                        }
                     }
                     if let errorMessage {
-                        Label(errorMessage, systemImage: "exclamationmark.circle.fill")
-                            .font(SD.Typography.callout)
-                            .foregroundStyle(SD.Colors.danger)
-                            .fixedSize(horizontal: false, vertical: true)
+                        DSNotice(errorMessage, symbol: "exclamationmark.circle.fill", tone: .danger)
                     }
                     footnote
                 }
                 .padding(.horizontal, SD.Space.md)
+                .padding(.top, SD.Space.sm)
                 .padding(.bottom, SD.Space.xl)
             }
             .orynScreen()
@@ -66,76 +69,50 @@ struct DemoTriggerView: View {
         .tint(SD.Colors.accent)
     }
 
-    private var intro: some View {
-        VStack(alignment: .leading, spacing: SD.Space.xxs) {
-            // M8.4: the event is simulated; only the app's handling of it is real.
-            Text("Rehearse an alert")
-                .font(SD.Typography.title)
-                .foregroundStyle(SD.Colors.textPrimary)
-            Text("Each one creates a simulated event and sends it through the app's own alert handling: its severity, the notification and the timeline. No camera or device detects anything and no device buzzer sounds; the iPhone may play its alert sound, on a notification marked Simulated.")
-                .font(SD.Typography.callout)
-                .foregroundStyle(SD.Colors.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(.top, SD.Space.xs)
-    }
-
     private var permissionCard: some View {
-        SDCard {
-            VStack(alignment: .leading, spacing: SD.Space.xs) {
-                Label("Notifications are off", systemImage: "bell.slash")
-                    .font(SD.Typography.headline)
-                    .foregroundStyle(SD.Colors.warning)
-                Text("Alerts will still appear in the timeline, but nothing will reach your lock screen.")
-                    .font(SD.Typography.caption)
-                    .foregroundStyle(SD.Colors.textSecondary)
-                Button("Allow notifications") {
-                    Task { await notifier.requestPermission() }
-                }
-                .buttonStyle(SDButtonStyle(kind: .secondary, fullWidth: false))
+        VStack(alignment: .leading, spacing: SD.Space.sm) {
+            DSNotice("Alerts will still appear in the timeline, but nothing will reach your lock screen.",
+                     title: "Notifications are off", symbol: "bell.slash.fill", tone: .warning)
+            Button("Allow notifications") {
+                Task { await notifier.requestPermission() }
             }
+            .buttonStyle(SDButtonStyle(kind: .secondary))
         }
     }
 
     private func scenarioRow(_ scenario: DemoScenario) -> some View {
         Button { fire(scenario) } label: {
-            SDCard {
-                HStack(spacing: SD.Space.sm) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: SD.Radius.sm, style: .continuous)
-                            .fill(scenario.severity == "loud"
-                                  ? SD.Colors.dangerMuted : SD.Colors.warningMuted)
-                            .frame(width: 40, height: 40)
-                        Image(systemName: scenario.icon)
-                            .foregroundStyle(scenario.severity == "loud"
-                                             ? SD.Colors.danger : SD.Colors.warning)
-                    }
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(scenario.title)
-                            .font(SD.Typography.headline)
-                            .foregroundStyle(SD.Colors.textPrimary)
-                        Text(scenario.detail)
-                            .font(SD.Typography.caption)
-                            .foregroundStyle(SD.Colors.textSecondary)
-                            .lineLimit(2)
-                    }
-                    Spacer(minLength: SD.Space.xxs)
-                    if firing == scenario.id {
-                        ProgressView().controlSize(.small)
-                    } else if fired == scenario.id {
-                        Image(systemName: "checkmark.circle.fill")
-                            .foregroundStyle(SD.Colors.success)
-                            .accessibilityLabel("Sent")
-                    } else {
-                        Image(systemName: "play.fill")
-                            .font(SD.Typography.caption)
-                            .foregroundStyle(SD.Colors.accent)
-                            .accessibilityHidden(true)
-                    }
+            HStack(spacing: SD.Space.sm) {
+                DSIconTile(symbol: scenario.icon, tone: scenario.severity == "loud" ? .danger : .warning, size: 40)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(scenario.title)
+                        .font(SD.Typography.body.weight(.semibold))
+                        .foregroundStyle(SD.Colors.textPrimary)
+                    Text(scenario.detail)
+                        .font(SD.Typography.caption)
+                        .foregroundStyle(SD.Colors.textSecondary)
+                        .lineLimit(2)
+                }
+                Spacer(minLength: SD.Space.xxs)
+                if firing == scenario.id {
+                    ProgressView().controlSize(.small)
+                } else if fired == scenario.id {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(SD.Colors.accent)
+                        .accessibilityLabel("Sent")
+                } else {
+                    Image(systemName: "play.circle.fill")
+                        .sdScaledFont(22, relativeTo: .title3)
+                        .foregroundStyle(SD.Colors.accent)
+                        .accessibilityHidden(true)
                 }
             }
+            .padding(.horizontal, SD.Space.md)
+            .padding(.vertical, SD.Space.sm)
+            .frame(minHeight: 64)
+            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(DSRowButtonStyle())
         .disabled(firing != nil)
     }
 
@@ -147,6 +124,7 @@ struct DemoTriggerView: View {
         .font(SD.Typography.caption)
         .foregroundStyle(SD.Colors.textTertiary)
         .fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, SD.Space.xxs)
     }
 
     private func fire(_ scenario: DemoScenario) {
